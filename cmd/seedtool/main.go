@@ -196,11 +196,8 @@ func publishCmd(getenv func(string) string) *cobra.Command {
 					return err
 				}
 				defer os.Remove(tmp.Name())
-				if err := seed.TarDir(tmp, dir); err != nil {
-					tmp.Close()
-					return err
-				}
-				if err := tmp.Close(); err != nil {
+				// Close is joined, not checked apart: a failed close is a failed archive.
+				if err := errors.Join(seed.TarDir(tmp, dir), tmp.Close()); err != nil {
 					return err
 				}
 				payload = tmp.Name()
