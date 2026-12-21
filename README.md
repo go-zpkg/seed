@@ -101,11 +101,17 @@ of that one step. With no key, or one that does not parse, `seedtool` fails
 not after the build.
 
 The workflow reads `secrets.ZPKG_SIGNING_KEY` and both jobs run in the
-`seed-publish` environment, only on `main`. The secret is a repository secret
-today; **the owner should move it to the `seed-publish` environment and restrict
-that environment's deployment branches to `main`**, because a workflow file
-edited on another branch can drop the in-file ref test, and only that GitHub
-setting stops it. The secret reaches only the `check-key` and `publish` steps,
+`seed-publish` environment, only on `main`. The secret lives **only** in the
+`seed-publish` environment (there is no repository-level copy), and that
+environment's deployment branch policy allows only `main`, because a workflow
+file edited on another branch can drop the in-file ref test, and only that
+GitHub setting stops it. It is set up with `ghrepo` (go-fleettools/fleettools):
+
+    ghrepo go-zpkg/seed environment seed-publish --branch main
+    ghrepo go-zpkg/seed secret-set ZPKG_SIGNING_KEY --env seed-publish --value-file <key file>
+    ghrepo go-zpkg/seed secret-delete ZPKG_SIGNING_KEY --confirm go-zpkg/seed
+
+(the last one removes any repository-level copy). The secret reaches only the `check-key` and `publish` steps,
 through `env:`, and the checkouts do not persist credentials.
 
 ## Package visibility
