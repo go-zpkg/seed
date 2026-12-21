@@ -180,18 +180,14 @@ func MeasureMirror(dir string) (*Mirror, error) {
 	}
 	m := &Mirror{}
 	for _, de := range ents {
-		fi, err := de.Info()
+		if !de.Type().IsRegular() {
+			return nil, fmt.Errorf("%s: not a regular file (mode %v)", de.Name(), de.Type())
+		}
+		sum, size, err := hashFile(filepath.Join(dir, de.Name()))
 		if err != nil {
 			return nil, err
 		}
-		if !fi.Mode().IsRegular() {
-			return nil, fmt.Errorf("%s: not a regular file (mode %v)", de.Name(), fi.Mode())
-		}
-		sum, err := hashFile(filepath.Join(dir, de.Name()))
-		if err != nil {
-			return nil, err
-		}
-		m.Files = append(m.Files, FileSum{Name: de.Name(), SHA256: sum, Size: fi.Size()})
+		m.Files = append(m.Files, FileSum{Name: de.Name(), SHA256: sum, Size: size})
 	}
 	sort.Slice(m.Files, func(i, j int) bool { return m.Files[i].Name < m.Files[j].Name })
 	h := sha256.New()
@@ -202,17 +198,19 @@ func MeasureMirror(dir string) (*Mirror, error) {
 	return m, nil
 }
 
-func hashFile(p string) (string, error) {
+// hashFile returns the SHA-256 and the size of the file, measured in one read.
+func hashFile(p string) (string, int64, error) {
 	f, err := os.Open(p)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	defer f.Close()
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
+	n, err := io.Copy(h, f)
+	if err != nil {
+		return "", 0, err
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return hex.EncodeToString(h.Sum(nil)), n, nil
 }
 
 // VerifyMirror checks the measured mirror against the declared sources, both

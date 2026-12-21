@@ -93,32 +93,28 @@ func SeedFiles(lbDir string, subs []Submodule) ([]FileSum, error) {
 	}
 	base := filepath.Join(lbDir, root)
 	var out []FileSum
-	err := filepath.WalkDir(base, func(p string, d os.DirEntry, err error) error {
+	err := filepath.Walk(base, func(p string, fi os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() {
-			if d.Name() == ".git" {
+		if fi.IsDir() {
+			if fi.Name() == ".git" {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if d.Name() == ".git" {
+		if fi.Name() == ".git" { // a submodule's gitlink file
 			return nil
-		}
-		fi, err := d.Info()
-		if err != nil {
-			return err
 		}
 		if !fi.Mode().IsRegular() {
 			return fmt.Errorf("%s: seed file is not a regular file", p)
 		}
-		sum, err := hashFile(p)
+		sum, size, err := hashFile(p)
 		if err != nil {
 			return err
 		}
-		rel, _ := filepath.Rel(base, p)
-		out = append(out, FileSum{Name: filepath.ToSlash(rel), SHA256: sum, Size: fi.Size()})
+		rel, _ := filepath.Rel(base, p) // p lies under base
+		out = append(out, FileSum{Name: filepath.ToSlash(rel), SHA256: sum, Size: size})
 		return nil
 	})
 	if err != nil {

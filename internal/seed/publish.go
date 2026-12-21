@@ -41,9 +41,14 @@ const (
 	SLSAPredicateType = "https://slsa.dev/provenance/v1"
 	// SourceAnnotation links a package to its repository on ghcr.io.
 	SourceAnnotation = "org.opencontainers.image.source"
-
-	maxTarEntry = 8 << 30
 )
+
+// maxTarEntry bounds one file of a payload; a variable only so a test can lower it.
+var maxTarEntry int64 = 8 << 30
+
+// readlink is os.Readlink; a variable only so a test can make it fail, which a
+// real symlink never does.
+var readlink = os.Readlink
 
 // ErrNoKey is returned, before any network call, when no signing key is given.
 var ErrNoKey = errors.New("no signing key: refusing to publish unsigned")
@@ -51,61 +56,64 @@ var ErrNoKey = errors.New("no signing key: refusing to publish unsigned")
 // LoadKey parses the signing key. An empty or unparsable key is ErrNoKey-wrapped:
 // publishing is fail-closed.
 func LoadKey(s string) (*sign.Keypair, error) {
-	if strings.TrimSpace(s) == "" {
-		return nil, ErrNoKey
-	}
 	kp, err := sign.LoadSecretKey(strings.TrimSpace(s))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrNoKey, err)
 	}
-	if kp == nil {
-		return nil, ErrNoKey
-	}
 	return kp, nil
+}
+
+// impossible unwraps a value whose error the construction rules out (static
+// in-memory layers, a digest of an image already pushed). A failure there is a
+// bug in this program, not an input to refuse, so it stops loudly.
+func impossible[T any](v T, err error) T {
+	if err != nil {
+		panic("seed: impossible error: " + err.Error())
+	}
+	return v
 }
 
 // TarDir writes a reproducible tar of the regular files and directories under
 // dir: sorted, mtime 0, uid/gid 0, no names. Symlinks and special files are
 // refused except symlinks, which are kept as links (the rootfs holds many).
 func TarDir(w io.Writer, dir string) error {
-	var paths []string
-	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+	type node struct {
+		path string
+		fi   fs.FileInfo
+	}
+	var nodes []node
+	err := filepath.Walk(dir, func(p string, fi fs.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
 		if p != dir {
-			paths = append(paths, p)
+			nodes = append(nodes, node{p, fi})
 		}
 		return nil
 	})
 	if err != nil {
 		return err
 	}
-	sort.Strings(paths)
+	sort.Slice(nodes, func(i, j int) bool { return nodes[i].path < nodes[j].path })
 	tw := tar.NewWriter(w)
-	for _, p := range paths {
-		fi, err := os.Lstat(p)
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(dir, p)
-		if err != nil {
-			return err
-		}
+	for _, n := range nodes {
+		p, fi := n.path, n.fi
+		// Every p lies under dir, so Rel cannot fail.
+		rel, _ := filepath.Rel(dir, p)
 		h := &tar.Header{Name: filepath.ToSlash(rel), Mode: int64(fi.Mode().Perm()), Format: tar.FormatPAX}
 		switch {
 		case fi.IsDir():
 			h.Typeflag = tar.TypeDir
 			h.Name += "/"
 		case fi.Mode()&os.ModeSymlink != 0:
-			t, err := os.Readlink(p)
+			t, err := readlink(p)
 			if err != nil {
 				return err
 			}
 			h.Typeflag, h.Linkname = tar.TypeSymlink, t
 		case fi.Mode().IsRegular():
 			if fi.Size() > maxTarEntry {
-				return fmt.Errorf("%s: %d bytes exceeds the %d bound", p, fi.Size(), int64(maxTarEntry))
+				return fmt.Errorf("%s: %d bytes exceeds the %d bound", p, fi.Size(), maxTarEntry)
 			}
 			h.Typeflag, h.Size = tar.TypeReg, fi.Size()
 		default:
@@ -172,10 +180,8 @@ func Publish(t Target, payloadFile string, predicate map[string]any, keyText str
 	if err != nil {
 		return nil, err
 	}
-	img, err := mutate.AppendLayers(mutate.MediaType(empty.Image, types.OCIManifestSchema1), layer)
-	if err != nil {
-		return nil, err
-	}
+	// tarball.LayerFromFile measured the layer eagerly, so appending it cannot fail.
+	img := impossible(mutate.AppendLayers(mutate.MediaType(empty.Image, types.OCIManifestSchema1), layer))
 	img = mutate.ConfigMediaType(img, "application/vnd.oci.image.config.v1+json")
 	if t.Source != "" {
 		img = mutate.Annotations(img, map[string]string{SourceAnnotation: t.Source}).(v1.Image)
@@ -183,26 +189,17 @@ func Publish(t Target, payloadFile string, predicate map[string]any, keyText str
 	if err := remote.Write(ref, img, t.Remote...); err != nil {
 		return nil, fmt.Errorf("push %s: %w", t.Ref, err)
 	}
-	dg, err := img.Digest()
-	if err != nil {
-		return nil, err
-	}
+	dg := impossible(img.Digest()) // the manifest was just pushed
 	repo := ref.Context()
 	out := &Published{Digest: dg.String()}
 
 	// Cosign-style signature: tag sha256-<hex>.sig.
-	payload, err := sign.SimpleSigningPayload(repo.Name(), dg.String())
-	if err != nil {
-		return nil, err
-	}
+	payload := impossible(sign.SimpleSigningPayload(repo.Name(), dg.String()))
 	sigLayer := static.NewLayer(payload, types.MediaType(SimpleSigningMediaType))
-	sigImg, err := mutate.Append(empty.Image, mutate.Addendum{
+	sigImg := impossible(mutate.Append(empty.Image, mutate.Addendum{
 		Layer:       sigLayer,
 		Annotations: map[string]string{CosignSigAnnotation: kp.SignPayload(payload)},
-	})
-	if err != nil {
-		return nil, err
-	}
+	}))
 	sigTag := repo.Tag(strings.Replace(dg.String(), ":", "-", 1) + ".sig")
 	if err := remote.Write(sigTag, sigImg, t.Remote...); err != nil {
 		return nil, fmt.Errorf("push signature: %w", err)
@@ -214,10 +211,7 @@ func Publish(t Target, payloadFile string, predicate map[string]any, keyText str
 		if err != nil {
 			return nil, err
 		}
-		attImg, err := mutate.Append(empty.Image, mutate.Addendum{Layer: static.NewLayer(env, types.MediaType(DSSEMediaType))})
-		if err != nil {
-			return nil, err
-		}
+		attImg := impossible(mutate.Append(empty.Image, mutate.Addendum{Layer: static.NewLayer(env, types.MediaType(DSSEMediaType))}))
 		attTag := repo.Tag(strings.Replace(dg.String(), ":", "-", 1) + ".att")
 		if err := remote.Write(attTag, attImg, t.Remote...); err != nil {
 			return nil, fmt.Errorf("push attestation: %w", err)
