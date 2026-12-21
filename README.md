@@ -111,7 +111,8 @@ GitHub setting stops it. It is set up with `ghrepo` (go-fleettools/fleettools):
     ghrepo go-zpkg/seed secret-set ZPKG_SIGNING_KEY --env seed-publish --value-file <key file>
     ghrepo go-zpkg/seed secret-delete ZPKG_SIGNING_KEY --confirm go-zpkg/seed
 
-(the last one removes any repository-level copy). The secret reaches only the `check-key` and `publish` steps,
+(the last one is needed once, only while a repository-level copy still exists;
+it fails when there is none). The secret reaches only the `check-key` and `publish` steps,
 through `env:`, and the checkouts do not persist credentials.
 
 ## Package visibility
