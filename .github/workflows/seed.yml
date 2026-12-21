@@ -1,0 +1,138 @@
+name: seed
+
+# Builds the live-bootstrap pass1 rootfs from the pinned commit on a GitHub-hosted
+# runner, from a distfile mirror whose every file is checked against the checksums
+# live-bootstrap declares, and publishes both, signed, with a SLSA provenance
+# attestation. Manual only: a publish is a decision, not a side effect of a push.
+#
+# Shape follows live-bootstrap's own .github/workflows/bwrap.yml at the pin.
+
+on:
+  workflow_dispatch:
+    inputs:
+      cores:
+        description: "cores for rootfs.py"
+        default: "4"
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  # The live-bootstrap commit this repository builds. A bump is a PR that replays
+  # the chain; see README.md.
+  LB_COMMIT: 390b0f2633f1fbcf0da8120fae580df6ab81e178
+
+jobs:
+  preflight:
+    # Refuse before the long build when the signing secret is missing: the
+    # publish steps are fail-closed too, this only saves the hours.
+    runs-on: ubuntu-24.04
+    # The signing key is an environment secret: only the branches the environment
+    # allows (main) can read it. The ref test is a second line; a workflow edited
+    # on another branch can drop it, which is why the environment rule matters.
+    environment: seed-publish
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+      - name: signing key is present
+        env:
+          SIGNING_KEY: ${{ secrets.ZPKG_SIGNING_KEY }}
+        run: go run ./cmd/seedtool check-key
+
+  seed:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    environment: seed-publish
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+      id-token: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+      - name: build seedtool
+        run: go build -o "$RUNNER_TEMP/seedtool" ./cmd/seedtool
+      - name: install bubblewrap and its AppArmor profile
+        run: sudo apt-get install -y bubblewrap
+      - name: live-bootstrap at the pin
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: fosslinux/live-bootstrap
+          ref: ${{ env.LB_COMMIT }}
+          path: live-bootstrap
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+      - name: allow unprivileged user namespaces for bwrap
+        # The profile is the one live-bootstrap ships and CI-tests at the pin.
+        run: |
+          sudo cp live-bootstrap/.github/workflows/bwrap.apparmor /etc/apparmor.d/bwrap
+          sudo systemctl reload apparmor
+      - name: record the checkout
+        working-directory: live-bootstrap
+        run: git submodule status --recursive > "$RUNNER_TEMP/submodules.txt"
+      - name: fetch every distfile
+        working-directory: live-bootstrap
+        run: |
+          mkdir -p "$RUNNER_TEMP/mirror" "$RUNNER_TEMP/mirror-state"
+          ./mirror.sh "$RUNNER_TEMP/mirror" "$RUNNER_TEMP/mirror-state"
+      - name: verify the mirror against steps/*/sources
+        run: >
+          "$RUNNER_TEMP/seedtool" mirror verify
+          --lb-dir live-bootstrap --mirror-dir "$RUNNER_TEMP/mirror"
+          --out "$RUNNER_TEMP/mirror.json"
+      - name: publish the distfile mirror
+        env:
+          SIGNING_KEY: ${{ secrets.ZPKG_SIGNING_KEY }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" publish
+          --ref ghcr.io/go-zpkg/seed0-sources:lb-${{ env.LB_COMMIT }}
+          --dir "$RUNNER_TEMP/mirror"
+          --ref-out "$RUNNER_TEMP/mirror.ref"
+      - name: pass1, offline, from the mirror
+        working-directory: live-bootstrap
+        env:
+          CORES: ${{ inputs.cores }}
+        run: >
+          ./rootfs.py --bwrap --external-sources --cores "$CORES"
+          --internal-ci pass1 --mirror "file://$RUNNER_TEMP/mirror"
+      - name: write the provenance predicate
+        env:
+          CORES: ${{ inputs.cores }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: >
+          "$RUNNER_TEMP/seedtool" provenance
+          --lb-dir live-bootstrap --lb-commit ${{ env.LB_COMMIT }}
+          --submodule-status "$RUNNER_TEMP/submodules.txt"
+          --mirror-dir "$RUNNER_TEMP/mirror"
+          --mirror-ref-file "$RUNNER_TEMP/mirror.ref"
+          --pass pass1 --cores "$CORES"
+          --run-url "$RUN_URL"
+          --workflow-ref "$WORKFLOW_REF"
+          --runner-image "ubuntu-24.04 ${ImageVersion}"
+          --out "$RUNNER_TEMP/predicate.json"
+      - name: publish the pass1 rootfs
+        env:
+          SIGNING_KEY: ${{ secrets.ZPKG_SIGNING_KEY }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" publish
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}
+          --dir live-bootstrap/target
+          --predicate "$RUNNER_TEMP/predicate.json"

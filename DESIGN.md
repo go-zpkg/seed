@@ -1,0 +1,72 @@
+# gen0 trust root for go-zpkg: live-bootstrap, no go-pkgx
+
+Refs: go-zpkg/packages#431, #440, #525, #607, go-zpkg/zpkb#521.
+live-bootstrap is pinned at `390b0f2633f1fbcf0da8120fae580df6ab81e178`
+(master on 2026-12-21). Bumps go through a PR that replays the chain.
+
+## Decisions (owner, 2026-12-21)
+
+1. This repository, `go-zpkg/seed`, is the public root of the process.
+2. aarch64 is cross-built from the x86 seed, then rebuilt natively on an arm
+   runner. A native hex0-aarch64 chain is an optional cross-check (M7).
+3. GitHub-hosted runners only, so anyone can replay. No GARM, no LAN zot as an
+   origin.
+4. The i686 musl stage stays internal in `ghcr.io/go-zpkg/seed0`. packages
+   reads only `seed1`.
+5. glibc 2.41 (the floor) for M3.
+6. live-bootstrap is pinned by commit, as above.
+
+## The chain (verified in live-bootstrap `steps/manifest`, `rootfs.py`)
+
+hex0 seed, stage0-posix (M2-Planet, mescc-tools), mes-0.28, tcc-0.9.26,
+tcc-0.9.27, gcc-4.0.4 + binutils-2.30, gcc-4.7.4 + binutils-2.41, gcc-10.5.0,
+gcc-15.2.0, with musl-1.1.24 then musl-1.2.5. The target triple is
+i686-unknown-linux-musl; there is no glibc. `rootfs.py` supports x86 only.
+
+What packages needs (glibc, linux-headers, binutils, gcc, llvm, go) is not
+built upstream. One step is added: from the i686 gcc-15, cross-build
+x86_64-linux-gnu binutils, gcc and glibc (<= 2.41), then rebuild them natively.
+
+aarch64: stage0-posix reaches M2-Planet on AArch64, but live-bootstrap has no
+path after that. Writing one is upstream research, so aarch64 is a cross
+target of the x86 seed.
+
+## Mapping onto go-zpkg
+
+- Run live-bootstrap as-is for the root (its checksums, its `--bwrap` mode).
+  zpkb recipes start at the glibc step.
+- Inputs: the distfile mirror (`mirror.sh`) is published as OCI
+  `ghcr.io/go-zpkg/seed0-sources`, pinned by digest; the build runs offline
+  from it. It is also the corresponding source for the GPL.
+- Outputs: `ghcr.io/go-zpkg/seed0` (i686 musl gcc-15), `ghcr.io/go-zpkg/seed1`
+  (x86_64 and aarch64 glibc toolchains). Signed with `ZPKG_SIGNING_KEY`.
+- Provenance (in-toto/SLSA) records: live-bootstrap commit, bootstrap-seeds
+  submodule commit and the sha256 of each seed, the sha256 of every distfile
+  and the mirror digest, the run URL, the runner image.
+- Reproducibility test: two independent runs compared with live-bootstrap's
+  own package checksums.
+- Later workflow changes: sovereign.yml accepts seed0/seed1 as destinations;
+  packages build.yml stages from seed1, not go-pkgx.
+
+## Runner constraints
+
+live-bootstrap's own `bwrap.yml` splits the run into pass1/pass2/pass3 jobs on
+ubuntu-24.04 with `--cores 4`, with an AppArmor workaround for bwrap. We keep
+the split; the checkpoint goes to ghcr (one layer per pass, by digest).
+Not yet measured: free disk on hosted runners, `ubuntu-24.04-arm` for public
+repositories. M1 measures both.
+
+## Milestones (one PR each)
+
+1. M1: sources mirror + pass1 workflow, published to seed0 with provenance.
+2. M2: pass2 and pass3 to gcc-15.2; a second clean run, digests compared.
+3. M3: linux-headers, glibc 2.41, cross binutils/gcc to x86_64-gnu -> seed1.
+4. M4: native x86_64 rebuild of seed1 (fixpoint compare).
+5. M5: aarch64 cross from seed1 x86_64, then native rebuild on arm.
+6. M6: packages reads seed1; go-pkgx staging removed; a gate refuses any
+   go-pkgx reference.
+7. M7 (optional): native stage0-posix aarch64 to M2-Planet.
+
+## Not verified by the design review
+
+Guix comparison, Mes aarch64/TinyCC status, hex0 seed size, build times.
