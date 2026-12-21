@@ -43,17 +43,14 @@ func ParseSubmoduleStatus(r io.Reader) ([]Submodule, error) {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		if len(line) < 43 {
-			return nil, fmt.Errorf("line %d: too short for a submodule status", n)
-		}
+		// line is not blank, so line[0] exists.
 		if line[0] != ' ' {
 			return nil, fmt.Errorf("line %d: submodule flag %q: not at its recorded commit", n, line[0])
 		}
-		commit := line[1:41]
-		if !isHex40(commit) || line[41] != ' ' {
+		commit, p, ok := strings.Cut(line[1:], " ")
+		if !ok || !isHex40(commit) {
 			return nil, fmt.Errorf("line %d: no 40-hex commit", n)
 		}
-		p := line[42:]
 		if i := strings.LastIndex(p, " ("); i >= 0 && strings.HasSuffix(p, ")") {
 			p = p[:i]
 		}
