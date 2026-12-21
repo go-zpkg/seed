@@ -75,6 +75,11 @@ func TestParseSubmoduleStatusShortLine(t *testing.T) {
 			t.Error("a short line was accepted")
 		}
 	})
+	// 42 bytes: a full commit and the separator, but no path at all.
+	short := " " + strings.Repeat("a", 40) + " "
+	if _, err := ParseSubmoduleStatus(strings.NewReader(short + "\n")); err == nil || !strings.Contains(err.Error(), "too short") {
+		t.Errorf("a status line without a path: %v", err)
+	}
 }
 
 func TestHeadCommitRefusals(t *testing.T) {
@@ -100,9 +105,11 @@ func TestSeedFilesOrderAndSkips(t *testing.T) {
 	lb := t.TempDir()
 	root := filepath.Join(lb, "seeds", "bootstrap-seeds")
 
-	if _, err := SeedFiles(lb, seedSubs()); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("missing directory: %v", err)
-	}
+	noPanic(t, "missing seed directory", func() {
+		if _, err := SeedFiles(lb, seedSubs()); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("missing directory: %v", err)
+		}
+	})
 	if _, err := SeedFiles(lb, nil); err == nil {
 		t.Error("no bootstrap-seeds submodule accepted")
 	}
@@ -232,8 +239,8 @@ func TestReadStepsRefusals(t *testing.T) {
 	un := t.TempDir()
 	write(t, filepath.Join(un, "steps", "s1", "sources"), "f u "+sum+"\n")
 	unreadable(t, filepath.Join(un, "steps", "s1", "sources"))
-	if _, err := ReadSteps(un); err == nil {
-		t.Error("unreadable sources accepted")
+	if _, err := ReadSteps(un); !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("unreadable sources: %v", err)
 	}
 }
 
@@ -264,6 +271,11 @@ func TestHashFileRefusals(t *testing.T) {
 	}
 }
 
+// failReader fails every read with err.
+type failReader struct{ err error }
+
+func (f *failReader) Read([]byte) (int, error) { return 0, f.err }
+
 // budgetWriter accepts left bytes, then fails.
 type budgetWriter struct{ left int }
 
@@ -293,8 +305,36 @@ func TestTarDirRefusals(t *testing.T) {
 		d := t.TempDir()
 		write(t, filepath.Join(d, "z"), "zz")
 		unreadable(t, filepath.Join(d, "z"))
+		if err := TarDir(io.Discard, d); !errors.Is(err, fs.ErrPermission) {
+			t.Errorf("unreadable file: %v", err)
+		}
+	})
+	t.Run("open and read failures", func(t *testing.T) {
+		old := openFile
+		t.Cleanup(func() { openFile = old })
+		boom := errors.New("injected open")
+		openFile = func(string) (io.ReadCloser, error) { return nil, boom }
+		if err := TarDir(io.Discard, one); !errors.Is(err, boom) {
+			t.Errorf("open failure: %v", err)
+		}
+		rerr := errors.New("injected read")
+		openFile = func(string) (io.ReadCloser, error) {
+			return io.NopCloser(&failReader{rerr}), nil
+		}
+		if err := TarDir(io.Discard, one); !errors.Is(err, rerr) {
+			t.Errorf("read failure: %v", err)
+		}
+	})
+	t.Run("header refused without a sticky error", func(t *testing.T) {
+		d := t.TempDir()
+		if err := os.Symlink("x", filepath.Join(d, "l")); err != nil {
+			t.Skip(err)
+		}
+		old := readlink
+		t.Cleanup(func() { readlink = old })
+		readlink = func(string) (string, error) { return "a\x00b", nil }
 		if err := TarDir(io.Discard, d); err == nil {
-			t.Error("unreadable file archived")
+			t.Error("a header the tar writer refuses was dropped silently")
 		}
 	})
 	t.Run("unreadable directory", func(t *testing.T) {
@@ -380,7 +420,7 @@ func TestPublishRefusals(t *testing.T) {
 
 	t.Run("malformed reference", func(t *testing.T) {
 		_, err := Publish(Target{Ref: "::not a ref::"}, pf, nil, key)
-		if err == nil || !strings.Contains(err.Error(), "reference") {
+		if err == nil || !strings.Contains(err.Error(), "reference") || strings.Contains(err.Error(), "must carry") {
 			t.Errorf("%v", err)
 		}
 	})

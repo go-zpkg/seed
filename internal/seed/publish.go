@@ -50,6 +50,9 @@ var maxTarEntry int64 = 8 << 30
 // real symlink never does.
 var readlink = os.Readlink
 
+// openFile is a test seam so a read failure can be injected.
+var openFile = func(p string) (io.ReadCloser, error) { return os.Open(p) }
+
 // ErrNoKey is returned, before any network call, when no signing key is given.
 var ErrNoKey = errors.New("no signing key: refusing to publish unsigned")
 
@@ -123,7 +126,7 @@ func TarDir(w io.Writer, dir string) error {
 			return err
 		}
 		if h.Typeflag == tar.TypeReg {
-			f, err := os.Open(p)
+			f, err := openFile(p)
 			if err != nil {
 				return err
 			}
