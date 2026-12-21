@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/go-hamadryad/hamadryad/cobra"
 
@@ -191,16 +192,18 @@ func publishCmd(getenv func(string) string) *cobra.Command {
 			}
 			payload := file
 			if dir != "" {
-				tmp, err := os.CreateTemp(filepath.Dir(filepath.Clean(dir)), ".seed-layer-*.tar")
+				// O_EXCL: never write through a name someone else made.
+				name := filepath.Join(filepath.Dir(filepath.Clean(dir)), fmt.Sprintf(".seed-layer-%d-%d.tar", os.Getpid(), time.Now().UnixNano()))
+				tmp, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 				if err != nil {
 					return err
 				}
-				defer os.Remove(tmp.Name())
+				defer os.Remove(name)
 				// Close is joined, not checked apart: a failed close is a failed archive.
 				if err := errors.Join(seed.TarDir(tmp, dir), tmp.Close()); err != nil {
 					return err
 				}
-				payload = tmp.Name()
+				payload = name
 			}
 			res, err := seed.Publish(seed.Target{Ref: ref, Source: source, Remote: seed.DefaultAuth(getenv)}, payload, pred, key)
 			if err != nil {
@@ -230,7 +233,7 @@ func publishCmd(getenv func(string) string) *cobra.Command {
 	return c
 }
 
-func printPublished(w io.Writer, p *seed.Published) error {
+func printPublished(w io.Writer, p seed.Published) error {
 	_, err := fmt.Fprintf(w, "digest %s\nsignature %s\nattestation %s\n", p.Digest, p.SignatureRef, p.AttestRef)
 	return err
 }

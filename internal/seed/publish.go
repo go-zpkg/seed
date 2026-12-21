@@ -167,21 +167,21 @@ type Published struct {
 // Publish pushes payload (a tar stream in a file) as a one-layer image, then a
 // cosign-style signature and, when predicate is non-nil, a DSSE-signed in-toto
 // attestation. The key is checked first: with none, nothing touches the network.
-func Publish(t Target, payloadFile string, predicate map[string]any, keyText string) (*Published, error) {
+func Publish(t Target, payloadFile string, predicate map[string]any, keyText string) (Published, error) {
 	kp, err := LoadKey(keyText)
 	if err != nil {
-		return nil, err
+		return Published{}, err
 	}
 	ref, err := name.ParseReference(t.Ref)
 	if err != nil {
-		return nil, fmt.Errorf("reference %q: %w", t.Ref, err)
+		return Published{}, fmt.Errorf("reference %q: %w", t.Ref, err)
 	}
 	if _, ok := ref.(name.Tag); !ok {
-		return nil, fmt.Errorf("reference %q must carry a tag", t.Ref)
+		return Published{}, fmt.Errorf("reference %q must carry a tag", t.Ref)
 	}
 	layer, err := tarLayer(payloadFile)
 	if err != nil {
-		return nil, err
+		return Published{}, err
 	}
 	// tarball.LayerFromFile measured the layer eagerly, so appending it cannot fail.
 	img := impossible(mutate.AppendLayers(mutate.MediaType(empty.Image, types.OCIManifestSchema1), layer))
@@ -190,11 +190,11 @@ func Publish(t Target, payloadFile string, predicate map[string]any, keyText str
 		img = mutate.Annotations(img, map[string]string{SourceAnnotation: t.Source}).(v1.Image)
 	}
 	if err := remote.Write(ref, img, t.Remote...); err != nil {
-		return nil, fmt.Errorf("push %s: %w", t.Ref, err)
+		return Published{}, fmt.Errorf("push %s: %w", t.Ref, err)
 	}
 	dg := impossible(img.Digest()) // the manifest was just pushed
 	repo := ref.Context()
-	out := &Published{Digest: dg.String()}
+	out := Published{Digest: dg.String()}
 
 	// Cosign-style signature: tag sha256-<hex>.sig.
 	payload := impossible(sign.SimpleSigningPayload(repo.Name(), dg.String()))
@@ -205,19 +205,19 @@ func Publish(t Target, payloadFile string, predicate map[string]any, keyText str
 	}))
 	sigTag := repo.Tag(strings.Replace(dg.String(), ":", "-", 1) + ".sig")
 	if err := remote.Write(sigTag, sigImg, t.Remote...); err != nil {
-		return nil, fmt.Errorf("push signature: %w", err)
+		return Published{}, fmt.Errorf("push signature: %w", err)
 	}
 	out.SignatureRef = sigTag.String()
 
 	if predicate != nil {
 		env, err := Envelope(kp, repo.Name(), dg, predicate)
 		if err != nil {
-			return nil, err
+			return Published{}, err
 		}
 		attImg := impossible(mutate.Append(empty.Image, mutate.Addendum{Layer: static.NewLayer(env, types.MediaType(DSSEMediaType))}))
 		attTag := repo.Tag(strings.Replace(dg.String(), ":", "-", 1) + ".att")
 		if err := remote.Write(attTag, attImg, t.Remote...); err != nil {
-			return nil, fmt.Errorf("push attestation: %w", err)
+			return Published{}, fmt.Errorf("push attestation: %w", err)
 		}
 		out.AttestRef = attTag.String()
 	}

@@ -158,7 +158,7 @@ func TestProvenanceRefusals(t *testing.T) {
 		{"bad status", func(f fixture) map[string]string {
 			put(t, f.sub, "garbage-line-that-is-not-a-submodule-status\n")
 			return nil
-		}, nil, func(e error) bool { return strings.Contains(e.Error(), "submodule") }},
+		}, nil, func(e error) bool { return strings.Contains(e.Error(), "line 1:") }},
 		{"no seed directory", func(f fixture) map[string]string {
 			put(t, f.sub, " "+strings.Repeat("c", 40)+" seeds/other (x)\n")
 			return nil

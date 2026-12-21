@@ -218,6 +218,9 @@ func hashFile(p string) (string, int64, error) {
 // present that nothing declares (the mirror digest must cover exactly the
 // inputs). All problems are returned together.
 func VerifyMirror(m *Mirror, want map[string]Entry) error {
+	if m == nil {
+		return errors.New("no mirror measurement to verify")
+	}
 	have := map[string]FileSum{}
 	for _, f := range m.Files {
 		have[f.Name] = f
