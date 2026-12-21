@@ -3,6 +3,7 @@ package seed
 import (
 	"archive/tar"
 	"bytes"
+	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -59,9 +60,29 @@ var ErrNoKey = errors.New("no signing key: refusing to publish unsigned")
 // LoadKey parses the signing key. An empty or unparsable key is ErrNoKey-wrapped:
 // publishing is fail-closed.
 func LoadKey(s string) (*sign.Keypair, error) {
+	return LoadPinnedKey(s, "")
+}
+
+// TrustedPublicKey is the public half of the go-zpkg production signing key.
+// It is public by nature: consumers verify with it, and publishing refuses a
+// secret whose public half is any other.
+const TrustedPublicKey = "RWThxRI20GKw0BWqZHXpqJ/Wo2nX8ntSLIrXIFwK/FKm9F/vSE6Bl+mU"
+
+// LoadPinnedKey is LoadKey plus two checks LoadSecretKey does not make: the
+// public half stored in the secret must be the one derived from its seed (else
+// every signature is unverifiable), and, when pin is not empty, must equal pin.
+func LoadPinnedKey(s, pin string) (*sign.Keypair, error) {
 	kp, err := sign.LoadSecretKey(strings.TrimSpace(s))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrNoKey, err)
+	}
+	// LoadSecretKey accepts exactly 8+64 bytes, so Private is a full key here.
+	derived := ed25519.NewKeyFromSeed(kp.Private.Seed()).Public().(ed25519.PublicKey)
+	if !bytes.Equal(derived, kp.Public) {
+		return nil, fmt.Errorf("%w: the public half does not match the secret", ErrNoKey)
+	}
+	if pin != "" && kp.PublicKeyString() != pin {
+		return nil, fmt.Errorf("%w: the public key %s is not the trusted %s", ErrNoKey, kp.PublicKeyString(), pin)
 	}
 	return kp, nil
 }
@@ -97,13 +118,17 @@ func TarDir(w io.Writer, dir string) error {
 	if err != nil {
 		return err
 	}
+	if len(nodes) == 0 {
+		// An empty or symlinked root would otherwise sign an empty layer.
+		return fmt.Errorf("%s: nothing to archive", dir)
+	}
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].path < nodes[j].path })
 	tw := tar.NewWriter(w)
 	for _, n := range nodes {
 		p, fi := n.path, n.fi
 		// Every p lies under dir, so Rel cannot fail.
 		rel, _ := filepath.Rel(dir, p)
-		h := &tar.Header{Name: filepath.ToSlash(rel), Mode: int64(fi.Mode().Perm()), Format: tar.FormatPAX}
+		h := &tar.Header{Name: filepath.ToSlash(rel), Mode: tarMode(fi.Mode()), Format: tar.FormatPAX}
 		switch {
 		case fi.IsDir():
 			h.Typeflag = tar.TypeDir
@@ -140,11 +165,28 @@ func TarDir(w io.Writer, dir string) error {
 	return tw.Close()
 }
 
+// tarMode is the permission bits plus setuid, setgid and sticky, which Perm()
+// alone drops.
+func tarMode(m fs.FileMode) int64 {
+	b := int64(m.Perm())
+	if m&fs.ModeSetuid != 0 {
+		b |= 0o4000
+	}
+	if m&fs.ModeSetgid != 0 {
+		b |= 0o2000
+	}
+	if m&fs.ModeSticky != 0 {
+		b |= 0o1000
+	}
+	return b
+}
+
 // Target is where and how to publish.
 type Target struct {
-	Ref    string // registry/repo:tag
-	Source string // value of the org.opencontainers.image.source annotation
-	Remote []remote.Option
+	PublicKey string // when set, the secret key must have exactly this public half
+	Ref       string // registry/repo:tag
+	Source    string // value of the org.opencontainers.image.source annotation
+	Remote    []remote.Option
 }
 
 // DefaultAuth reads OCI_USERNAME / OCI_PASSWORD (set only on the publishing
@@ -168,7 +210,7 @@ type Published struct {
 // cosign-style signature and, when predicate is non-nil, a DSSE-signed in-toto
 // attestation. The key is checked first: with none, nothing touches the network.
 func Publish(t Target, payloadFile string, predicate map[string]any, keyText string) (Published, error) {
-	kp, err := LoadKey(keyText)
+	kp, err := LoadPinnedKey(keyText, t.PublicKey)
 	if err != nil {
 		return Published{}, err
 	}
@@ -176,7 +218,8 @@ func Publish(t Target, payloadFile string, predicate map[string]any, keyText str
 	if err != nil {
 		return Published{}, fmt.Errorf("reference %q: %w", t.Ref, err)
 	}
-	if _, ok := ref.(name.Tag); !ok {
+	tag, ok := ref.(name.Tag)
+	if !ok {
 		return Published{}, fmt.Errorf("reference %q must carry a tag", t.Ref)
 	}
 	layer, err := tarLayer(payloadFile)
@@ -189,12 +232,27 @@ func Publish(t Target, payloadFile string, predicate map[string]any, keyText str
 	if t.Source != "" {
 		img = mutate.Annotations(img, map[string]string{SourceAnnotation: t.Source}).(v1.Image)
 	}
-	if err := remote.Write(ref, img, t.Remote...); err != nil {
-		return Published{}, fmt.Errorf("push %s: %w", t.Ref, err)
-	}
-	dg := impossible(img.Digest()) // the manifest was just pushed
+	dg := impossible(img.Digest()) // the layer was measured above
 	repo := ref.Context()
 	out := Published{Digest: dg.String()}
+
+	// Everything is built before the first request, so a predicate that cannot
+	// be serialised refuses with nothing pushed.
+	var attImg v1.Image
+	if predicate != nil {
+		env, err := Envelope(kp, repo.Name(), dg, predicate)
+		if err != nil {
+			return Published{}, err
+		}
+		attImg = impossible(mutate.Append(empty.Image, mutate.Addendum{Layer: static.NewLayer(env, types.MediaType(DSSEMediaType))}))
+	}
+
+	// The image goes in by digest: the tag, which consumers resolve, moves only
+	// after the signature and the attestation are in place, so a failure leaves
+	// no unsigned tagged image and never moves a tag already signed.
+	if err := remote.Write(repo.Digest(dg.String()), img, t.Remote...); err != nil {
+		return Published{}, fmt.Errorf("push %s: %w", t.Ref, err)
+	}
 
 	// Cosign-style signature: tag sha256-<hex>.sig.
 	payload := impossible(sign.SimpleSigningPayload(repo.Name(), dg.String()))
@@ -209,17 +267,16 @@ func Publish(t Target, payloadFile string, predicate map[string]any, keyText str
 	}
 	out.SignatureRef = sigTag.String()
 
-	if predicate != nil {
-		env, err := Envelope(kp, repo.Name(), dg, predicate)
-		if err != nil {
-			return Published{}, err
-		}
-		attImg := impossible(mutate.Append(empty.Image, mutate.Addendum{Layer: static.NewLayer(env, types.MediaType(DSSEMediaType))}))
+	if attImg != nil {
 		attTag := repo.Tag(strings.Replace(dg.String(), ":", "-", 1) + ".att")
 		if err := remote.Write(attTag, attImg, t.Remote...); err != nil {
 			return Published{}, fmt.Errorf("push attestation: %w", err)
 		}
 		out.AttestRef = attTag.String()
+	}
+	// Last: the tag.
+	if err := remote.Tag(tag, img, t.Remote...); err != nil {
+		return Published{}, fmt.Errorf("tag %s: %w", t.Ref, err)
 	}
 	return out, nil
 }

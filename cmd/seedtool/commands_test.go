@@ -89,6 +89,31 @@ func TestCheckKeyAccepts(t *testing.T) {
 	}
 }
 
+func TestKeyPinnedToThePublicHalf(t *testing.T) {
+	kp, err := sign.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := sign.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := envKey(kp.SecretKeyFile("t"))
+	if _, err := runPinned(t, env, kp.PublicKeyString(), "check-key"); err != nil {
+		t.Errorf("the pinned key: %v", err)
+	}
+	_, err = runPinned(t, env, other.PublicKeyString(), "check-key")
+	if err == nil || !strings.Contains(err.Error(), "is not the trusted") {
+		t.Errorf("check-key with another pin: %v", err)
+	}
+	d := t.TempDir()
+	put(t, filepath.Join(d, "f"), "x")
+	_, err = runPinned(t, env, other.PublicKeyString(), "publish", "--ref", "127.0.0.1:1/o/r:t", "--dir", d)
+	if err == nil || !strings.Contains(err.Error(), "is not the trusted") {
+		t.Errorf("publish with another pin: %v", err)
+	}
+}
+
 func TestMirrorVerifyOutAndFailures(t *testing.T) {
 	f := newFixture(t)
 	out, err := run(t, noEnv, "mirror", "verify", "--lb-dir", f.lb, "--mirror-dir", f.mir, "--out", f.out)

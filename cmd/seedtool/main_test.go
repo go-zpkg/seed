@@ -12,7 +12,12 @@ import (
 
 func run(t *testing.T, getenv func(string) string, args ...string) (string, error) {
 	t.Helper()
-	c := rootCmd(getenv)
+	return runPinned(t, getenv, "", args...)
+}
+
+func runPinned(t *testing.T, getenv func(string) string, pin string, args ...string) (string, error) {
+	t.Helper()
+	c := rootCmd(getenv, pin)
 	var out bytes.Buffer
 	c.SetOut(&out)
 	c.SetErr(&out)

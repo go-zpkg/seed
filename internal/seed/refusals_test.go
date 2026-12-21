@@ -427,8 +427,8 @@ func TestPublishRefusals(t *testing.T) {
 	})
 	t.Run("missing payload", func(t *testing.T) {
 		noPanic(t, "missing payload", func() {
-			if _, err := Publish(Target{Ref: host + "/o/r:t"}, filepath.Join(t.TempDir(), "none"), nil, key); err == nil {
-				t.Error("a missing payload was published")
+			if _, err := Publish(Target{Ref: host + "/o/r:t"}, filepath.Join(t.TempDir(), "none"), nil, key); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("a missing payload: %v", err)
 			}
 		})
 	})

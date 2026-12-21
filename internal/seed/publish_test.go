@@ -85,9 +85,11 @@ func TestTarDirRefusesSpecial(t *testing.T) {
 
 func TestLoadKeyFailsClosed(t *testing.T) {
 	for _, k := range []string{"", "  \n", "not a key"} {
-		if _, err := LoadKey(k); !errors.Is(err, ErrNoKey) {
-			t.Errorf("%q: %v", k, err)
-		}
+		noPanic(t, "load key "+k, func() {
+			if _, err := LoadKey(k); !errors.Is(err, ErrNoKey) || !strings.Contains(err.Error(), "sign:") {
+				t.Errorf("%q: %v", k, err)
+			}
+		})
 	}
 	if _, key := testKey(t); key == "" {
 		t.Fatal("no key")
@@ -104,7 +106,10 @@ func TestPublishWithoutKeyTouchesNothing(t *testing.T) {
 	defer srv.Close()
 	f := filepath.Join(t.TempDir(), "p.tar")
 	os.WriteFile(f, []byte("x"), 0o644)
-	_, err := Publish(Target{Ref: strings.TrimPrefix(srv.URL, "http://") + "/o/r:t"}, f, nil, "")
+	var err error
+	noPanic(t, "publish without a key", func() {
+		_, err = Publish(Target{Ref: strings.TrimPrefix(srv.URL, "http://") + "/o/r:t"}, f, nil, "")
+	})
 	if !errors.Is(err, ErrNoKey) {
 		t.Fatalf("got %v", err)
 	}

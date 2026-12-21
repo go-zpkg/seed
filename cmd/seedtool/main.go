@@ -27,29 +27,31 @@ func main() {
 }
 
 // RootCmd builds the command tree. getenv is os.Getenv; tests replace it.
-func RootCmd() *cobra.Command { return rootCmd(os.Getenv) }
+func RootCmd() *cobra.Command { return rootCmd(os.Getenv, seed.TrustedPublicKey) }
 
-func rootCmd(getenv func(string) string) *cobra.Command {
+// rootCmd builds the tree; the signing key must have the public half pin
+// (tests pass their own, an empty pin accepts any well-formed key).
+func rootCmd(getenv func(string) string, pin string) *cobra.Command {
 	root := &cobra.Command{
 		Use:           "seedtool",
 		Short:         "verify, attest and publish the go-zpkg seed build",
 		SilenceUsage:  true,
 		SilenceErrors: false,
 	}
-	root.AddCommand(mirrorCmd(), provenanceCmd(), publishCmd(getenv), checkKeyCmd(getenv))
+	root.AddCommand(mirrorCmd(), provenanceCmd(), publishCmd(getenv, pin), checkKeyCmd(getenv, pin))
 	return root
 }
 
 // checkKeyCmd lets a workflow fail before a long build when the signing secret
 // is absent or unusable. It prints nothing of the key.
-func checkKeyCmd(getenv func(string) string) *cobra.Command {
+func checkKeyCmd(getenv func(string) string, pin string) *cobra.Command {
 	var keyEnv string
 	c := &cobra.Command{
 		Use:   "check-key",
 		Short: "exit non-zero unless the signing key is present and parses",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if _, err := seed.LoadKey(getenv(keyEnv)); err != nil {
+			if _, err := seed.LoadPinnedKey(getenv(keyEnv), pin); err != nil {
 				return err
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), "signing key present")
@@ -167,7 +169,7 @@ func provenanceCmd() *cobra.Command {
 	return c
 }
 
-func publishCmd(getenv func(string) string) *cobra.Command {
+func publishCmd(getenv func(string) string, pin string) *cobra.Command {
 	var ref, dir, file, predicate, keyEnv, source, refOut string
 	c := &cobra.Command{
 		Use:   "publish",
@@ -176,7 +178,7 @@ func publishCmd(getenv func(string) string) *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			// The key first: nothing is built or pushed without it.
 			key := getenv(keyEnv)
-			if _, err := seed.LoadKey(key); err != nil {
+			if _, err := seed.LoadPinnedKey(key, pin); err != nil {
 				return err
 			}
 			if (dir == "") == (file == "") {
@@ -207,7 +209,7 @@ func publishCmd(getenv func(string) string) *cobra.Command {
 				}
 				payload = name
 			}
-			res, err := seed.Publish(seed.Target{Ref: ref, Source: source, Remote: seed.DefaultAuth(getenv)}, payload, pred, key)
+			res, err := seed.Publish(seed.Target{PublicKey: pin, Ref: ref, Source: source, Remote: seed.DefaultAuth(getenv)}, payload, pred, key)
 			if err != nil {
 				return err
 			}

@@ -10,6 +10,7 @@ The design is in [DESIGN.md](DESIGN.md); the tracking issue is go-zpkg/seed#1.
 Milestone M1 (this repository's first change): the mirror tool, the provenance
 tool and the `seed` workflow exist. **No package has been published yet.** The
 publish run needs the signing secret (see below) and is dispatched by hand.
+Unmeasured until the first run: pass1 duration and disk use on a hosted runner.
 
 ## What is published (once the workflow has run)
 
@@ -52,18 +53,44 @@ mkdir mirror mirror-state
     --internal-ci pass1 --mirror "file://$PWD/../mirror")
 ```
 
-The mirror digest of step 3 must equal the one in the attestation of
-`seed0-sources`. `mirror verify` refuses a missing file, a file whose SHA-256
-is not the declared one, and a file nothing declares.
+The mirror digest of step 3 must equal the `digest.sha256` of the
+`distfile-mirror` resolved dependency in the attestation of `seed0` (whose `uri`
+names the `seed0-sources` image; that image carries a signature only, no
+attestation). `mirror verify`
+refuses a missing file, a file whose SHA-256 is not the declared one, and a
+file nothing declares.
+
+Comparing the pass1 rootfs you built with the published `seed0` is **not** a
+claim this repository makes yet: whether pass1 is bit-for-bit reproducible on
+two machines has not been measured. What a replay does establish is that the
+published mirror matches the checksums live-bootstrap declares, and that every
+input of the build is named in the predicate.
 
 ## Verify what is published
 
-The signature artifact is cosign's simple-signing layout, signed with
-the Ed25519 key held in the signing secret (which key is an open decision, see
-below). The
-attestation is a DSSE envelope over `DSSEv1 <len(type)> <type> <len(body)> <body>`.
-Pull the manifests by digest, never by tag, and check the digest you pulled
-against the `subject` of the statement.
+Signatures are made with the Ed25519 key whose public half is
+
+```
+RWThxRI20GKw0BWqZHXpqJ/Wo2nX8ntSLIrXIFwK/FKm9F/vSE6Bl+mU
+```
+
+`seedtool` refuses to publish with a secret whose public half is any other
+(`seed.TrustedPublicKey`). The signature artifact is cosign's simple-signing
+layout: the Ed25519 signature is in the `dev.cosignproject.cosign/signature`
+annotation of the `sha256-<digest>.sig` image, over the payload layer. The
+attestation (`.att`, `seed0` only) is a DSSE envelope over
+`DSSEv1 <len(type)> <type> <len(body)> <body>`. Pull the manifests by digest,
+never by tag, and check the digest you pulled against the `subject` of the
+statement. A `seedtool verify` command is not shipped yet; until it is, the
+check is the layout above (Refs #1).
+
+The SLSA record is **self-attested**: the workflow holds `id-token: none`, so
+there is no Sigstore or GitHub-issued identity behind `builder.id` or the runner
+image; they are what the workflow reported, signed by the key above. Trust
+rests on that key and on the replay, not on a third-party builder.
+
+An image is tagged only after its signature and attestation are pushed (it is
+pushed by digest first), so a tag that resolves always has them.
 
 ## Signing, and what stops without the key
 
@@ -73,9 +100,13 @@ of that one step. With no key, or one that does not parse, `seedtool` fails
 `preflight` job runs `check-key` first, so a missing secret fails in seconds,
 not after the build.
 
-The workflow reads `secrets.ZPKG_SIGNING_KEY`. That secret is not yet set on
-this repository; which key signs the seed is the owner's decision (tracked in
-#1). Until it is set, the publish run fails at `preflight`, by design.
+The workflow reads `secrets.ZPKG_SIGNING_KEY` and both jobs run in the
+`seed-publish` environment, only on `main`. The secret is a repository secret
+today; **the owner should move it to the `seed-publish` environment and restrict
+that environment's deployment branches to `main`**, because a workflow file
+edited on another branch can drop the in-file ref test, and only that GitHub
+setting stops it. The secret reaches only the `check-key` and `publish` steps,
+through `env:`, and the checkouts do not persist credentials.
 
 ## Package visibility
 
