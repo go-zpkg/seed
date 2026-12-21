@@ -127,12 +127,14 @@ func provenanceCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if in.Mirror, err = seed.MeasureMirror(mirrorDir); err != nil {
+			mm, err := seed.MeasureMirror(mirrorDir)
+			if err != nil {
 				return err
 			}
-			if err := seed.VerifyMirror(in.Mirror, want); err != nil {
+			if err := seed.VerifyMirror(mm, want); err != nil {
 				return err
 			}
+			in.Mirror = &mm
 			if mirrorRefFile != "" {
 				rb, err := os.ReadFile(mirrorRefFile)
 				if err != nil {

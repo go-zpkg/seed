@@ -173,19 +173,19 @@ type Mirror struct {
 
 // MeasureMirror hashes every file of dir (flat: a directory or a symlink in
 // it is refused) and computes the listing digest.
-func MeasureMirror(dir string) (*Mirror, error) {
+func MeasureMirror(dir string) (Mirror, error) {
 	ents, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, err
+		return Mirror{}, err
 	}
-	m := &Mirror{}
+	m := Mirror{}
 	for _, de := range ents {
 		if !de.Type().IsRegular() {
-			return nil, fmt.Errorf("%s: not a regular file (mode %v)", de.Name(), de.Type())
+			return Mirror{}, fmt.Errorf("%s: not a regular file (mode %v)", de.Name(), de.Type())
 		}
 		sum, size, err := hashFile(filepath.Join(dir, de.Name()))
 		if err != nil {
-			return nil, err
+			return Mirror{}, err
 		}
 		m.Files = append(m.Files, FileSum{Name: de.Name(), SHA256: sum, Size: size})
 	}
@@ -217,10 +217,7 @@ func hashFile(p string) (string, int64, error) {
 // ways: every declared file present with its declared checksum, and no file
 // present that nothing declares (the mirror digest must cover exactly the
 // inputs). All problems are returned together.
-func VerifyMirror(m *Mirror, want map[string]Entry) error {
-	if m == nil {
-		return errors.New("no mirror measurement to verify")
-	}
+func VerifyMirror(m Mirror, want map[string]Entry) error {
 	have := map[string]FileSum{}
 	for _, f := range m.Files {
 		have[f.Name] = f
