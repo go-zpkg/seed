@@ -39,8 +39,32 @@ func rootCmd(getenv func(string) string, pin string) *cobra.Command {
 		SilenceErrors: false,
 	}
 	root.AddCommand(mirrorCmd(getenv, pin), provenanceCmd(), publishCmd(getenv, pin), checkKeyCmd(getenv, pin),
-		imageCmd(getenv, pin), verifyReproCmd(getenv, pin))
+		imageCmd(getenv, pin), verifyReproCmd(getenv, pin), treeCmd())
 	return root
+}
+
+// treeCmd groups the checks on the live-bootstrap working tree.
+func treeCmd() *cobra.Command {
+	t := &cobra.Command{Use: "tree", Short: "live-bootstrap working tree commands"}
+	var dir, commit string
+	c := &cobra.Command{
+		Use:   "check",
+		Short: "exit non-zero unless the tree is checked out at exactly the pinned commit",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := seed.CheckTreeHead(dir, commit); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "tree at %s\n", commit)
+			return nil
+		},
+	}
+	c.Flags().StringVar(&dir, "lb-dir", "", "live-bootstrap checkout")
+	c.Flags().StringVar(&commit, "lb-commit", "", "pinned live-bootstrap commit (40 hex)")
+	_ = c.MarkFlagRequired("lb-dir")
+	_ = c.MarkFlagRequired("lb-commit")
+	t.AddCommand(c)
+	return t
 }
 
 // checkKeyCmd lets a workflow fail before a long build when the signing secret

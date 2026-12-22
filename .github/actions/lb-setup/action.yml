@@ -2,11 +2,19 @@ name: lb-setup
 description: >
   Everything a live-bootstrap pass needs before its own steps: free disk,
   seedtool, bubblewrap with its AppArmor profile, and live-bootstrap at the pin
-  with its submodule status recorded. Holds no secret.
+  (from the signed published tree, from upstream only for a new commit) with its
+  submodule status recorded. Its secrets are inputs, used to pull and, for a
+  new commit, to publish the tree.
 
 inputs:
   lb-commit:
     description: the live-bootstrap commit to build (40 hex)
+    required: true
+  signing-key:
+    description: the signing key, used only to publish the tree of a new LB_COMMIT
+    required: true
+  oci-password:
+    description: the registry token (read for the pull, write for a first publish)
     required: true
 
 runs:
@@ -30,7 +38,24 @@ runs:
     - name: install bubblewrap
       shell: bash
       run: sudo apt-get install -y bubblewrap
-    - name: live-bootstrap at the pin
+    - name: pull the published live-bootstrap tree, if there is one
+      # The tree of this LB_COMMIT, .git and every submodule included, is
+      # published once, signed, and never re-fetched: when the tag exists it is
+      # pulled and its signature checked under the pinned key, with no request to
+      # upstream (git.savannah.nongnu.org, GitHub). Only a registry that says the
+      # tag does not exist (a new LB_COMMIT) sends the run to upstream; a bad
+      # signature or an unreachable registry fails the run.
+      id: tree
+      shell: bash
+      env:
+        OCI_USERNAME: ${{ github.actor }}
+        OCI_PASSWORD: ${{ inputs.oci-password }}
+      run: >
+        "$RUNNER_TEMP/seedtool" image pull
+        --ref ghcr.io/go-zpkg/seed0-lb:lb-${{ inputs.lb-commit }}
+        --dir live-bootstrap --absent-ok --status-out "$GITHUB_OUTPUT"
+    - name: live-bootstrap at the pin, from upstream (new LB_COMMIT only)
+      if: steps.tree.outputs.image == 'absent'
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         repository: fosslinux/live-bootstrap
@@ -39,6 +64,22 @@ runs:
         submodules: recursive
         fetch-depth: 0
         persist-credentials: false
+    - name: the tree is the pinned commit
+      shell: bash
+      run: >
+        "$RUNNER_TEMP/seedtool" tree check
+        --lb-dir live-bootstrap --lb-commit ${{ inputs.lb-commit }}
+    - name: publish the tree (new LB_COMMIT only; tags are immutable)
+      if: steps.tree.outputs.image == 'absent'
+      shell: bash
+      env:
+        SIGNING_KEY: ${{ inputs.signing-key }}
+        OCI_USERNAME: ${{ github.actor }}
+        OCI_PASSWORD: ${{ inputs.oci-password }}
+      run: >
+        "$RUNNER_TEMP/seedtool" publish
+        --ref ghcr.io/go-zpkg/seed0-lb:lb-${{ inputs.lb-commit }}
+        --dir live-bootstrap --no-overwrite
     - name: allow unprivileged user namespaces for bwrap
       # The profile is the one live-bootstrap ships and CI-tests at the pin.
       shell: bash

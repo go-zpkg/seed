@@ -16,7 +16,8 @@ Measured on 4 pinned cores (not on a hosted runner): pass1 31 min, pass2 3 h 21,
 pass3 1 h 56. If a pass ever exceeds its job timeout it is split (pass2 at
 guile, pass3 at gcc-15.2.0) rather than given a longer cap.
 A pass3 that fails for a transient reason (the first hosted run lost its
-submodule checkout to an unreachable git.savannah.nongnu.org) is resumed with
+submodule checkout to an unreachable git.savannah.nongnu.org; that class of
+failure is now removed, see the `seed0-lb` tree below) is resumed with
 `start-at=pass3` and `pass2-digest=<the digest the earlier pass2 published>`,
 without repeating the 3 h 17 pass2; pass3 still pulls that image by digest and
 verifies its signature.
@@ -26,6 +27,7 @@ verifies its signature.
 | Image | Content |
 | --- | --- |
 | `ghcr.io/go-zpkg/seed0-sources:lb-<commit>` | the flat distfile mirror, one layer, a reproducible tar |
+| `ghcr.io/go-zpkg/seed0-lb:lb-<commit>` | the live-bootstrap working tree at that commit, `.git` and every submodule included, one layer |
 | `ghcr.io/go-zpkg/seed0:lb-<commit>` | live-bootstrap `pass1` rootfs: stops at gcc-4.0.4 + musl-1.2.5 (gcc-4.7.4 is built in pass2) |
 | `ghcr.io/go-zpkg/seed0:lb-<commit>-pass2` | `pass2` rootfs, from the pass1 image by digest (through guile) |
 | `ghcr.io/go-zpkg/seed0:lb-<commit>-pass3` | `pass3` rootfs, from the pass2 image by digest: gcc-15.2.0 and musl-1.2.5 (the final seed0) |
@@ -39,6 +41,21 @@ tag does not exist (a new `LB_COMMIT`) does the run fetch the distfiles and
 publish them, with `publish --no-overwrite`, which refuses an existing tag. A bad
 signature, a checksum mismatch or a registry that cannot answer stops the run: it
 never falls back to upstream.
+
+The live-bootstrap tree is published the same way, for the same reason: a
+`git clone --recursive` reaches git.savannah.nongnu.org (the `mescc-tools`
+submodule) and GitHub at run time, and a build whose inputs depend on those
+hosts being up is not reproducible on demand (the first hosted pass3 failed on
+exactly that). Every pass runs `seedtool image pull --absent-ok` on
+`seed0-lb:lb-<commit>`: when the tag exists its signature is verified under the
+pinned key and upstream is not contacted; only a registry that reports the tag
+absent (a new `LB_COMMIT`) sends the run to `actions/checkout` with
+`submodules: recursive`, after which `seedtool tree check` requires `.git/HEAD`
+to be exactly the pinned commit and the tree is published with `--no-overwrite`.
+The first pass of the first run with a new commit publishes it (the job holds the
+signing key either way), so a resumed `start-at=pass3` run needs no upstream
+either once that tag exists. The submodule status is then read from the pulled
+tree, and provenance refuses a submodule that is not at its recorded commit.
 
 Each image has a cosign-style signature at tag `sha256-<digest>.sig` and a DSSE
 envelope holding an in-toto statement with a SLSA provenance v1 predicate at
