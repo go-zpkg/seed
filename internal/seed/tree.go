@@ -2,6 +2,7 @@ package seed
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,15 +26,13 @@ func CheckTreeHead(dir, commit string) error {
 		return err
 	}
 	defer f.Close()
-	buf := make([]byte, maxHeadFile+1)
-	n, err := f.Read(buf)
-	if err != nil && n == 0 {
+	// At most maxHeadFile bytes are read; a longer file cannot equal a 40-hex
+	// commit, so the comparison below refuses it.
+	buf, err := io.ReadAll(io.LimitReader(f, maxHeadFile))
+	if err != nil {
 		return fmt.Errorf(".git/HEAD: %w", err)
 	}
-	if n > maxHeadFile {
-		return fmt.Errorf(".git/HEAD is larger than %d bytes", maxHeadFile)
-	}
-	head := strings.TrimSuffix(string(buf[:n]), "\n")
+	head := strings.TrimSuffix(string(buf), "\n")
 	if head != commit {
 		return fmt.Errorf("tree is at %q, not at %s", head, commit)
 	}

@@ -1,6 +1,8 @@
 package seed
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,7 +44,16 @@ func TestCheckTreeHead(t *testing.T) {
 			t.Errorf("%s: err = %v", c.name, err)
 		}
 	}
-	if err := CheckTreeHead(t.TempDir(), a); err == nil {
-		t.Error("a directory with no .git was accepted")
+	// A missing HEAD is the open error itself, not a later symptom of it.
+	if err := CheckTreeHead(t.TempDir(), a); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a directory with no .git: %v", err)
+	}
+	// A HEAD that cannot be read is a read error, not "tree is at ...".
+	d := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(d, ".git", "HEAD"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckTreeHead(d, a); err == nil || strings.Contains(err.Error(), "tree is at") || !strings.Contains(err.Error(), ".git/HEAD") {
+		t.Errorf("an unreadable HEAD: %v", err)
 	}
 }
