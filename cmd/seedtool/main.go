@@ -38,7 +38,7 @@ func rootCmd(getenv func(string) string, pin string) *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: false,
 	}
-	root.AddCommand(mirrorCmd(), provenanceCmd(), publishCmd(getenv, pin), checkKeyCmd(getenv, pin))
+	root.AddCommand(mirrorCmd(getenv, pin), provenanceCmd(), publishCmd(getenv, pin), checkKeyCmd(getenv, pin))
 	return root
 }
 
@@ -62,7 +62,7 @@ func checkKeyCmd(getenv func(string) string, pin string) *cobra.Command {
 	return c
 }
 
-func mirrorCmd() *cobra.Command {
+func mirrorCmd(getenv func(string) string, pin string) *cobra.Command {
 	m := &cobra.Command{Use: "mirror", Short: "distfile mirror commands"}
 	var lb, dir, out string
 	v := &cobra.Command{
@@ -93,8 +93,77 @@ func mirrorCmd() *cobra.Command {
 	v.Flags().StringVar(&out, "out", "", "write the measured manifest (JSON) here")
 	_ = v.MarkFlagRequired("lb-dir")
 	_ = v.MarkFlagRequired("mirror-dir")
-	m.AddCommand(v)
+	m.AddCommand(v, pullCmd(getenv, pin))
 	return m
+}
+
+// pullCmd takes the distfile mirror from the registry when it is there: the
+// signature is verified under the pinned key, then every file against the
+// checksums live-bootstrap declares. Only a definitive "tag absent" is a
+// result the workflow may act on (by fetching upstream); a bad signature, a
+// checksum mismatch or an unreachable registry fails the run.
+func pullCmd(getenv func(string) string, pin string) *cobra.Command {
+	var ref, lb, dir, refOut, statusOut string
+	c := &cobra.Command{
+		Use:   "pull",
+		Short: "pull the signed mirror image and verify it; report `absent` when the tag does not exist",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			want, err := seed.ReadSteps(lb)
+			if err != nil {
+				return err
+			}
+			res, err := seed.PullMirror(ref, pin, dir, seed.DefaultAuth(getenv))
+			if errors.Is(err, seed.ErrTagAbsent) {
+				fmt.Fprintf(cmd.OutOrStdout(), "absent %s\n", ref)
+				return appendStatus(statusOut, "absent")
+			}
+			if err != nil {
+				return err
+			}
+			got, err := seed.MeasureMirror(dir)
+			if err == nil {
+				err = seed.VerifyMirror(got, want)
+			}
+			if err != nil {
+				os.RemoveAll(dir)
+				return fmt.Errorf("pulled mirror %s@%s refused: %w", res.Repo, res.Digest, err)
+			}
+			if refOut != "" {
+				if err := os.WriteFile(refOut, []byte(res.Repo+"@"+res.Digest+"\n"), 0o644); err != nil {
+					return err
+				}
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "pulled %s@%s  %s  %d files\n", res.Repo, res.Digest, got.Digest, len(got.Files))
+			return appendStatus(statusOut, "pulled")
+		},
+	}
+	fl := c.Flags()
+	fl.StringVar(&ref, "ref", "", "registry/repo:tag of the published mirror")
+	fl.StringVar(&lb, "lb-dir", "", "live-bootstrap checkout")
+	fl.StringVar(&dir, "mirror-dir", "", "directory to fill (absent or empty)")
+	fl.StringVar(&refOut, "ref-out", "", "write <repo>@<digest> of the pulled image to this file")
+	fl.StringVar(&statusOut, "status-out", "", "append `mirror=pulled` or `mirror=absent` to this file (GITHUB_OUTPUT)")
+	for _, n := range []string{"ref", "lb-dir", "mirror-dir"} {
+		_ = c.MarkFlagRequired(n)
+	}
+	return c
+}
+
+// appendStatus appends "mirror=<state>" to path; with no path it does nothing.
+func appendStatus(path, state string) error {
+	if path == "" {
+		return nil
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(f, "mirror=%s\n", state)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 func provenanceCmd() *cobra.Command {
@@ -171,6 +240,7 @@ func provenanceCmd() *cobra.Command {
 
 func publishCmd(getenv func(string) string, pin string) *cobra.Command {
 	var ref, dir, file, predicate, keyEnv, source, refOut string
+	var noOverwrite bool
 	c := &cobra.Command{
 		Use:   "publish",
 		Short: "push a directory or tar as a signed OCI image (fail-closed without a key)",
@@ -209,7 +279,7 @@ func publishCmd(getenv func(string) string, pin string) *cobra.Command {
 				}
 				payload = name
 			}
-			res, err := seed.Publish(seed.Target{PublicKey: pin, Ref: ref, Source: source, Remote: seed.DefaultAuth(getenv)}, payload, pred, key)
+			res, err := seed.Publish(seed.Target{PublicKey: pin, Ref: ref, Source: source, NoOverwrite: noOverwrite, Remote: seed.DefaultAuth(getenv)}, payload, pred, key)
 			if err != nil {
 				return err
 			}
@@ -227,6 +297,7 @@ func publishCmd(getenv func(string) string, pin string) *cobra.Command {
 	}
 	c.Flags().StringVar(&refOut, "ref-out", "", "write <repo>@<digest> of the pushed image to this file")
 	fl := c.Flags()
+	fl.BoolVar(&noOverwrite, "no-overwrite", false, "refuse when the tag already exists (immutable tags)")
 	fl.StringVar(&ref, "ref", "", "registry/repo:tag to push")
 	fl.StringVar(&dir, "dir", "", "directory to archive and push")
 	fl.StringVar(&file, "file", "", "tar file to push as is")

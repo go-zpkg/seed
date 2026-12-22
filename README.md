@@ -19,6 +19,16 @@ Unmeasured until the first run: pass1 duration and disk use on a hosted runner.
 | `ghcr.io/go-zpkg/seed0-sources:lb-<commit>` | the flat distfile mirror, one layer, a reproducible tar |
 | `ghcr.io/go-zpkg/seed0:lb-<commit>` | live-bootstrap `pass1` rootfs (internal i686 stage) |
 
+The mirror of a given live-bootstrap commit is published **once** and its tag
+is immutable: the workflow runs `seedtool mirror pull`, which takes
+`seed0-sources:lb-<commit>` from the registry, verifies its signature under the
+pinned public key, then checks every file against the checksums live-bootstrap
+declares, and does not contact upstream. Only when the registry reports that the
+tag does not exist (a new `LB_COMMIT`) does the run fetch the distfiles and
+publish them, with `publish --no-overwrite`, which refuses an existing tag. A bad
+signature, a checksum mismatch or a registry that cannot answer stops the run: it
+never falls back to upstream.
+
 Each image has a cosign-style signature at tag `sha256-<digest>.sig` and a DSSE
 envelope holding an in-toto statement with a SLSA provenance v1 predicate at
 tag `sha256-<digest>.att`. The predicate records the live-bootstrap commit, the
