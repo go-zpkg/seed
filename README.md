@@ -60,6 +60,22 @@ signing key either way), so a resumed `start-at=pass3` run needs no upstream
 either once that tag exists. The submodule status is then read from the pulled
 tree, and provenance refuses a submodule that is not at its recorded commit.
 
+The three rootfs tags are **mutable**: a re-run of the chain publishes a new
+build under the same tag (the build is meant to reproduce, so the layer digest
+should not change; the manifest digest may). Anything that needs a fixed input
+pins the manifest digest, which is what pass2 and pass3 do with their base image.
+
+Differences from live-bootstrap's own `bwrap.yml`, on purpose: the passes run
+without `--build-kernels` (the published rootfs has no kernel or bootloader, only
+the userland), the distfiles come from the published mirror and never from
+upstream, and the mescc-tools savannah-to-GitHub `insteadOf` rewrite of
+`bwrap.yml` is not applied. The build itself is offline; the rewrite would only
+matter to the `submodules: recursive` checkout, and since the tree comes from the
+signed artifact that checkout (and so git.savannah.nongnu.org) is reached only
+when `LB_COMMIT` changes and the tag is absent. That one checkout does not apply
+the rewrite either, so it can still fail on savannah; rerun it, or add the
+rewrite, if that happens.
+
 Each image has a cosign-style signature at tag `sha256-<digest>.sig` and a DSSE
 envelope holding an in-toto statement with a SLSA provenance v1 predicate at
 tag `sha256-<digest>.att`. The predicate records the live-bootstrap commit, the
