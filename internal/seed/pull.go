@@ -101,17 +101,13 @@ func PullMirror(ref, pin, dir string, opts []remote.Option) (PulledMirror, error
 	if err := verifySignature(repo, dg, pub, opts); err != nil {
 		return PulledMirror{}, err
 	}
-	m, err := img.Manifest()
-	if err != nil {
-		return PulledMirror{}, err
-	}
+	// remote.Image holds the manifest it fetched and parsed: asking again cannot fail.
+	m := impossible(img.Manifest())
 	if len(m.Layers) != 1 || string(m.Layers[0].MediaType) != PayloadMediaType {
 		return PulledMirror{}, fmt.Errorf("%s@%s: want exactly one %s layer", repo, dg, PayloadMediaType)
 	}
-	layers, err := img.Layers()
-	if err != nil || len(layers) != 1 {
-		return PulledMirror{}, fmt.Errorf("%s@%s: layers: %v", repo, dg, err)
-	}
+	// Layers derives from the manifest just checked to hold one layer.
+	layers := impossible(img.Layers())
 	rc, err := layers[0].Uncompressed()
 	if err != nil {
 		return PulledMirror{}, fmt.Errorf("%s@%s: %w", repo, dg, err)
@@ -160,10 +156,7 @@ func verifySignature(repo name.Repository, dg v1.Hash, pub []byte, opts []remote
 	if err != nil {
 		return fmt.Errorf("signature %s: %w", sigTag, err)
 	}
-	sm, err := sigImg.Manifest()
-	if err != nil {
-		return fmt.Errorf("signature %s: %w", sigTag, err)
-	}
+	sm := impossible(sigImg.Manifest()) // already fetched and parsed by remote.Image
 	if len(sm.Layers) != 1 || string(sm.Layers[0].MediaType) != SimpleSigningMediaType {
 		return fmt.Errorf("signature %s: want exactly one %s layer", sigTag, SimpleSigningMediaType)
 	}
@@ -171,10 +164,8 @@ func verifySignature(repo name.Repository, dg v1.Hash, pub []byte, opts []remote
 	if sigb64 == "" {
 		return fmt.Errorf("signature %s: no %s annotation", sigTag, CosignSigAnnotation)
 	}
-	ls, err := sigImg.Layers()
-	if err != nil || len(ls) != 1 {
-		return fmt.Errorf("signature %s: layers: %v", sigTag, err)
-	}
+	// Layers derives from the manifest just checked to hold one layer.
+	ls := impossible(sigImg.Layers())
 	rc, err := ls[0].Uncompressed()
 	if err != nil {
 		return fmt.Errorf("signature %s: %w", sigTag, err)
@@ -187,10 +178,7 @@ func verifySignature(repo name.Repository, dg v1.Hash, pub []byte, opts []remote
 	if err := sign.VerifyBlob(payload, sigb64, pub); err != nil {
 		return fmt.Errorf("signature %s does not verify under the trusted key: %w", sigTag, err)
 	}
-	want, err := sign.SimpleSigningPayload(repo.Name(), dg.String())
-	if err != nil {
-		return err
-	}
+	want := impossible(sign.SimpleSigningPayload(repo.Name(), dg.String()))
 	if !bytes.Equal(payload, want) {
 		return fmt.Errorf("signature %s signs another image than %s@%s", sigTag, repo.Name(), dg)
 	}

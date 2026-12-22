@@ -157,8 +157,21 @@ func TestMirrorPullFailsClosed(t *testing.T) {
 		f := newFixture(t)
 		_, ref := pullFixture(t, f, kp, f.mir)
 		_, err := runPinned(t, noEnv, kp.PublicKeyString(), "mirror", "pull", "--ref", ref, "--lb-dir", f.lb, "--mirror-dir", filepath.Join(t.TempDir(), "m"), "--status-out", filepath.Join(t.TempDir(), "no", "out"))
-		if err == nil {
-			t.Error("accepted")
+		if !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("want the open error of the status file, got %v", err)
+		}
+	})
+	t.Run("ref file not writable", func(t *testing.T) {
+		f := newFixture(t)
+		_, ref := pullFixture(t, f, kp, f.mir)
+		d := t.TempDir()
+		status := filepath.Join(d, "out")
+		_, err := runPinned(t, noEnv, kp.PublicKeyString(), "mirror", "pull", "--ref", ref, "--lb-dir", f.lb, "--mirror-dir", filepath.Join(d, "m"), "--status-out", status, "--ref-out", filepath.Join(d, "no", "ref"))
+		if !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("want the write error of the ref file, got %v", err)
+		}
+		if _, serr := os.Stat(status); serr == nil {
+			t.Error("success status written after a failed ref-out")
 		}
 	})
 }

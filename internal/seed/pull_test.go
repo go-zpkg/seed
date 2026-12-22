@@ -441,8 +441,8 @@ func TestPublishNoOverwriteFailsClosed(t *testing.T) {
 	defer srv.Close()
 	_, key := testKey(t)
 	_, err := Publish(Target{Ref: strings.TrimPrefix(srv.URL, "http://") + "/o/r:t", NoOverwrite: true}, flatTar(t, [][2]string{{"a", "1"}}), nil, key)
-	if err == nil || errors.Is(err, ErrTagExists) {
-		t.Fatalf("got %v", err)
+	if err == nil || errors.Is(err, ErrTagExists) || !strings.Contains(err.Error(), "resolve ") {
+		t.Fatalf("want the resolve error, got %v", err)
 	}
 	if writes != 0 {
 		t.Errorf("%d writes after an unreadable tag state", writes)
