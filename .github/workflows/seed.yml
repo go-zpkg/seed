@@ -21,6 +21,15 @@ on:
         description: "cores for rootfs.py"
         default: "4"
         required: false
+      start-at:
+        description: "pass1 (whole chain) or pass3 (resume after a transient pass3 failure, from a published pass2 image)"
+        type: choice
+        options: [pass1, pass3]
+        default: pass1
+      pass2-digest:
+        description: "with start-at=pass3: the manifest digest (sha256:...) the earlier run's pass2 published; pass3 pulls the pass2 image by it"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -61,10 +70,10 @@ jobs:
   pass1:
     needs: preflight
     runs-on: ubuntu-24.04
-    # Measured on 4 cores: 31 min.
+    # Measured on 4 cores: 31 min; on a hosted runner, 20 min.
     timeout-minutes: 120
     environment: seed-publish
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && inputs.start-at != 'pass3'
     permissions:
       contents: read
       packages: write
@@ -157,11 +166,12 @@ jobs:
   pass2:
     needs: pass1
     runs-on: ubuntu-24.04
-    # Measured on 4 cores: 3 h 21 (guile alone 4468 s). If this ever runs out,
-    # split the pass at guile rather than raising the cap.
+    # Measured on 4 cores: 3 h 21 (guile alone 4468 s); on a hosted runner,
+    # 3 h 17. If this ever runs out, split the pass at guile rather than
+    # raising the cap.
     timeout-minutes: 345
     environment: seed-publish
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && inputs.start-at != 'pass3'
     permissions:
       contents: read
       packages: write
@@ -236,12 +246,18 @@ jobs:
           --digest-out "$GITHUB_OUTPUT"
 
   pass3:
-    needs: pass2
+    needs: [preflight, pass2]
     runs-on: ubuntu-24.04
     # Measured on 4 cores: 1 h 56 (gcc-15.2.0 alone 5029 s).
     timeout-minutes: 345
     environment: seed-publish
-    if: github.ref == 'refs/heads/main'
+    # always(): pass2 is skipped on a resume, and a skipped need would skip this
+    # job too. The result tests keep a failed pass2 (or preflight) fatal.
+    if: >-
+      ${{ always() && github.ref == 'refs/heads/main'
+      && needs.preflight.result == 'success'
+      && (needs.pass2.result == 'success'
+      || (inputs.start-at == 'pass3' && needs.pass2.result == 'skipped')) }}
     permissions:
       contents: read
       packages: write
@@ -257,10 +273,11 @@ jobs:
           lb-commit: ${{ env.LB_COMMIT }}
       - name: pull the pass2 image, by the digest pass2 published
         env:
-          BASE_DIGEST: ${{ needs.pass2.outputs.digest }}
+          BASE_DIGEST: ${{ inputs.start-at == 'pass3' && inputs.pass2-digest || needs.pass2.outputs.digest }}
           OCI_USERNAME: ${{ github.actor }}
           OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         run: >
+          test -n "$BASE_DIGEST" &&
           "$RUNNER_TEMP/seedtool" image pull
           --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-pass2
           --expect-digest "$BASE_DIGEST"

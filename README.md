@@ -15,6 +15,11 @@ hand and publishes only from `main`, in the `seed-publish` environment.
 Measured on 4 pinned cores (not on a hosted runner): pass1 31 min, pass2 3 h 21,
 pass3 1 h 56. If a pass ever exceeds its job timeout it is split (pass2 at
 guile, pass3 at gcc-15.2.0) rather than given a longer cap.
+A pass3 that fails for a transient reason (the first hosted run lost its
+submodule checkout to an unreachable git.savannah.nongnu.org) is resumed with
+`start-at=pass3` and `pass2-digest=<the digest the earlier pass2 published>`,
+without repeating the 3 h 17 pass2; pass3 still pulls that image by digest and
+verifies its signature.
 
 ## What is published (once the workflow has run)
 
