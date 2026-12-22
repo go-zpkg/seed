@@ -47,6 +47,7 @@ func rootCmd(getenv func(string) string, pin string) *cobra.Command {
 func treeCmd() *cobra.Command {
 	t := &cobra.Command{Use: "tree", Short: "live-bootstrap working tree commands"}
 	var dir, commit string
+	var clean bool
 	c := &cobra.Command{
 		Use:   "check",
 		Short: "exit non-zero unless the tree is checked out at exactly the pinned commit",
@@ -55,10 +56,16 @@ func treeCmd() *cobra.Command {
 			if err := seed.CheckTreeHead(dir, commit); err != nil {
 				return err
 			}
+			if clean {
+				if err := seed.CheckTreeClean(dir); err != nil {
+					return err
+				}
+			}
 			fmt.Fprintf(cmd.OutOrStdout(), "tree at %s\n", commit)
 			return nil
 		},
 	}
+	c.Flags().BoolVar(&clean, "clean", false, "also require no change against HEAD and every submodule at its recorded commit (runs git)")
 	c.Flags().StringVar(&dir, "lb-dir", "", "live-bootstrap checkout")
 	c.Flags().StringVar(&commit, "lb-commit", "", "pinned live-bootstrap commit (40 hex)")
 	_ = c.MarkFlagRequired("lb-dir")

@@ -67,7 +67,7 @@ runs:
     - name: the tree is the pinned commit
       shell: bash
       run: >
-        "$RUNNER_TEMP/seedtool" tree check
+        "$RUNNER_TEMP/seedtool" tree check --clean
         --lb-dir live-bootstrap --lb-commit ${{ inputs.lb-commit }}
     - name: publish the tree (new LB_COMMIT only; tags are immutable)
       if: steps.tree.outputs.image == 'absent'

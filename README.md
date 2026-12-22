@@ -50,8 +50,11 @@ exactly that). Every pass runs `seedtool image pull --absent-ok` on
 `seed0-lb:lb-<commit>`: when the tag exists its signature is verified under the
 pinned key and upstream is not contacted; only a registry that reports the tag
 absent (a new `LB_COMMIT`) sends the run to `actions/checkout` with
-`submodules: recursive`, after which `seedtool tree check` requires `.git/HEAD`
-to be exactly the pinned commit and the tree is published with `--no-overwrite`.
+`submodules: recursive`, after which `seedtool tree check --clean` requires
+`.git/HEAD` to be exactly the pinned commit, no modified or untracked file
+(submodules included) and every submodule at its recorded commit (it runs
+`git status` and `git submodule status`); only then is the tree published with
+`--no-overwrite`.
 The first pass of the first run with a new commit publishes it (the job holds the
 signing key either way), so a resumed `start-at=pass3` run needs no upstream
 either once that tag exists. The submodule status is then read from the pulled

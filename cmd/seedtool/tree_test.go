@@ -89,4 +89,8 @@ func TestTreeCheck(t *testing.T) {
 	if _, err := runPinned(t, noEnv, "", "tree", "check", "--lb-dir", lb, "--lb-commit", strings.Repeat("c", 40)); err == nil {
 		t.Error("another commit was accepted")
 	}
+	// A .git/HEAD alone is not a repository: --clean must refuse it.
+	if _, err := runPinned(t, noEnv, "", "tree", "check", "--clean", "--lb-dir", lb, "--lb-commit", commit); err == nil {
+		t.Error("--clean accepted a directory that is not a git worktree")
+	}
 }
