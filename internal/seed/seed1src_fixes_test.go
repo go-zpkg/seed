@@ -136,6 +136,50 @@ func TestSameKeyStateIdentityRevocation(t *testing.T) {
 	}
 }
 
+// An identity only one host lists (revoked there) must not slip past the
+// comparison, in either host order.
+func TestSameKeyStateIdentitySets(t *testing.T) {
+	a, b := newEntity(t, "x"), newEntity(t, "y")
+	for _, p := range [][2]*openpgp.Entity{{a, b}, {b, a}} {
+		if err := sameKeyState(p[0], p[1]); err == nil || !strings.Contains(err.Error(), "one host only") {
+			t.Fatalf("identity on one host only: %v", err)
+		}
+	}
+	// Same names on the shared part, one extra identity on one side.
+	c := newEntity(t, "x")
+	c.Identities = map[string]*openpgp.Identity{}
+	for n, id := range a.Identities {
+		c.Identities[n] = id
+	}
+	c.Identities["extra"] = &openpgp.Identity{Name: "extra"}
+	for _, p := range [][2]*openpgp.Entity{{a, c}, {c, a}} {
+		if err := sameKeyState(p[0], p[1]); err == nil || !strings.Contains(err.Error(), "identit") {
+			t.Fatalf("extra identity: %v", err)
+		}
+	}
+}
+
+// A subkey with no flags subpacket is accepted by legacyRing as a signer, so
+// its revocation on one host only must be seen too.
+func TestSameKeyStateFlaglessSubkey(t *testing.T) {
+	a, b := newEntity(t, "k"), newEntity(t, "k")
+	for _, e := range []*openpgp.Entity{a, b} {
+		if err := e.AddSigningSubkey(nil); err != nil {
+			t.Fatal(err)
+		}
+		sk := e.Subkeys[len(e.Subkeys)-1]
+		sk.Sig.FlagsValid = false
+	}
+	b.Subkeys = append([]openpgp.Subkey{}, a.Subkeys...)
+	b.Identities = a.Identities
+	b.Subkeys[len(b.Subkeys)-1].Revocations = []*packet.Signature{{}}
+	for _, p := range [][2]*openpgp.Entity{{a, b}, {b, a}} {
+		if err := sameKeyState(p[0], p[1]); err == nil {
+			t.Fatal("flagless subkey revoked on one host only: accepted")
+		}
+	}
+}
+
 // An entry that is wanted but is not a regular file: an entry that is wanted but is not a regular
 // file (a symlink standing in for a tarball) is refused by the file-type
 // check, not by the name check.

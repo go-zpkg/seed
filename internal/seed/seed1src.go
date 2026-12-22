@@ -542,11 +542,22 @@ func sameKeyState(a, b *openpgp.Entity) error {
 			return fmt.Errorf("identity %q: %d vs %d revocation(s)", name, len(ia.Revocations), len(ib.Revocations))
 		}
 	}
+	// An identity only one host lists is a difference too: it may be the one
+	// that is revoked, and go-crypto judges the key by its identities.
+	if len(a.Identities) != len(b.Identities) {
+		return errors.New("the hosts list different identities")
+	}
+	for name := range a.Identities {
+		if _, ok := b.Identities[name]; !ok {
+			return fmt.Errorf("identity %q is listed by one host only", name)
+		}
+	}
 	type sub struct{ revs int }
 	signing := func(e *openpgp.Entity) map[string]sub {
 		m := map[string]sub{}
 		for _, sk := range e.Subkeys {
-			if sk.Sig != nil && sk.Sig.FlagsValid && sk.Sig.FlagSign {
+			// As legacyRing: a subkey with no flags subpacket may sign too.
+			if sk.Sig == nil || !sk.Sig.FlagsValid || sk.Sig.FlagSign {
 				m[hex.EncodeToString(sk.PublicKey.Fingerprint)] = sub{len(sk.Revocations)}
 			}
 		}
