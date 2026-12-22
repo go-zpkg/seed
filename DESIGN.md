@@ -37,7 +37,10 @@ target of the x86 seed.
   zpkb recipes start at the glibc step.
 - Inputs: the distfile mirror (`mirror.sh`) is published as OCI
   `ghcr.io/go-zpkg/seed0-sources`, pinned by digest; the build runs offline
-  from it. It is also the corresponding source for the GPL.
+  from it. It is also the corresponding source for the GPL. The tag
+  `lb-<LB_COMMIT>` is immutable: CI pulls and verifies it (signature, then
+  live-bootstrap's checksums) and contacts upstream only when the tag is absent;
+  a verification failure never falls back to upstream.
 - Outputs: `ghcr.io/go-zpkg/seed0` (i686 musl gcc-15), `ghcr.io/go-zpkg/seed1`
   (x86_64 and aarch64 glibc toolchains). Signed with `ZPKG_SIGNING_KEY`.
 - Provenance (in-toto/SLSA) records: live-bootstrap commit, bootstrap-seeds

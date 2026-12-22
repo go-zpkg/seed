@@ -186,7 +186,10 @@ type Target struct {
 	PublicKey string // when set, the secret key must have exactly this public half
 	Ref       string // registry/repo:tag
 	Source    string // value of the org.opencontainers.image.source annotation
-	Remote    []remote.Option
+	// NoOverwrite refuses, before anything is pushed, when Ref already exists
+	// (ErrTagExists); a registry that cannot say refuses too.
+	NoOverwrite bool
+	Remote      []remote.Option
 }
 
 // DefaultAuth reads OCI_USERNAME / OCI_PASSWORD (set only on the publishing
@@ -221,6 +224,13 @@ func Publish(t Target, payloadFile string, predicate map[string]any, keyText str
 	tag, ok := ref.(name.Tag)
 	if !ok {
 		return Published{}, fmt.Errorf("reference %q must carry a tag", t.Ref)
+	}
+	if t.NoOverwrite {
+		if _, exists, err := resolveTag(tag, t.Remote); err != nil {
+			return Published{}, err
+		} else if exists {
+			return Published{}, fmt.Errorf("%s: %w", t.Ref, ErrTagExists)
+		}
 	}
 	layer, err := tarLayer(payloadFile)
 	if err != nil {

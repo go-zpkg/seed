@@ -83,7 +83,25 @@ jobs:
       - name: record the checkout
         working-directory: live-bootstrap
         run: git submodule status --recursive > "$RUNNER_TEMP/submodules.txt"
-      - name: fetch every distfile
+      - name: pull the published distfile mirror, if there is one
+        # The mirror of this LB_COMMIT is published once, signed, and never
+        # re-fetched: when the tag exists it is pulled, its signature checked
+        # under the pinned key and every file against live-bootstrap's checksums,
+        # without a request to upstream. Only a registry that says the tag does
+        # not exist (a new LB_COMMIT) sends the run to upstream; a bad signature,
+        # a checksum mismatch or an unreachable registry fails the run.
+        id: pull
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" mirror pull
+          --ref ghcr.io/go-zpkg/seed0-sources:lb-${{ env.LB_COMMIT }}
+          --lb-dir live-bootstrap --mirror-dir "$RUNNER_TEMP/mirror"
+          --ref-out "$RUNNER_TEMP/mirror.ref"
+          --status-out "$GITHUB_OUTPUT"
+      - name: fetch every distfile (new LB_COMMIT only)
+        if: steps.pull.outputs.mirror == 'absent'
         working-directory: live-bootstrap
         run: |
           mkdir -p "$RUNNER_TEMP/mirror" "$RUNNER_TEMP/mirror-state"
@@ -93,7 +111,8 @@ jobs:
           "$RUNNER_TEMP/seedtool" mirror verify
           --lb-dir live-bootstrap --mirror-dir "$RUNNER_TEMP/mirror"
           --out "$RUNNER_TEMP/mirror.json"
-      - name: publish the distfile mirror
+      - name: publish the distfile mirror (new LB_COMMIT only; tags are immutable)
+        if: steps.pull.outputs.mirror == 'absent'
         env:
           SIGNING_KEY: ${{ secrets.ZPKG_SIGNING_KEY }}
           OCI_USERNAME: ${{ github.actor }}
@@ -103,6 +122,7 @@ jobs:
           --ref ghcr.io/go-zpkg/seed0-sources:lb-${{ env.LB_COMMIT }}
           --dir "$RUNNER_TEMP/mirror"
           --ref-out "$RUNNER_TEMP/mirror.ref"
+          --no-overwrite
       - name: pass1, offline, from the mirror
         working-directory: live-bootstrap
         env:
