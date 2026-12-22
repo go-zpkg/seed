@@ -346,6 +346,9 @@ func TestFetchAndVerifySources(t *testing.T) {
 		}
 	})
 	t.Run("symlink", func(t *testing.T) {
+		// An unwanted name is refused by the name check; the wanted-name
+		// case, which reaches the file-type check, is
+		// TestVerifySourcesRefusesWantedSymlink.
 		p := filepath.Join(out, "link")
 		if err := os.Symlink("PINS", p); err != nil {
 			t.Skip(err)
@@ -540,6 +543,7 @@ func FuzzVerifySig(f *testing.F) {
 	ring := openpgp.EntityList{e}
 	good := detach(f, e, []byte("data"))
 	f.Add(good)
+	f.Add(append(append([]byte{}, good...), good...))
 	f.Add([]byte{})
 	f.Add([]byte("-----BEGIN PGP SIGNATURE-----\n\n-----END PGP SIGNATURE-----\n"))
 	f.Fuzz(func(t *testing.T, sig []byte) {

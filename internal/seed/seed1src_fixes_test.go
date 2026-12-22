@@ -1,0 +1,159 @@
+package seed
+
+import (
+	"bytes"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ProtonMail/go-crypto/openpgp"
+	"github.com/ProtonMail/go-crypto/openpgp/packet"
+)
+
+func TestVerifySigPacketCount(t *testing.T) {
+	signer := newEntity(t, "signer")
+	data := []byte("d")
+	ring := openpgp.EntityList{signer}
+	sig := detach(t, signer, data)
+
+	if err := VerifySig(ring, fprOf(signer), bytes.NewReader(data), sig); err != nil {
+		t.Fatalf("single packet refused: %v", err)
+	}
+	for name, in := range map[string][]byte{
+		"doubled":        append(append([]byte{}, sig...), sig...),
+		"trailing junk":  append(append([]byte{}, sig...), 0x00),
+		"trailing sig 2": append(append([]byte{}, sig...), detach(t, signer, []byte("other"))...),
+	} {
+		err := VerifySig(ring, fprOf(signer), bytes.NewReader(data), in)
+		if err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	err := VerifySig(ring, fprOf(signer), bytes.NewReader(data), append(append([]byte{}, sig...), sig...))
+	if err == nil || !strings.Contains(err.Error(), "more than one packet") {
+		t.Fatalf("doubled: %v", err)
+	}
+}
+
+func TestVerifySigFutureCreation(t *testing.T) {
+	signer := newEntity(t, "signer")
+	data := []byte("d")
+	sig := detach(t, signer, data)
+	old := nowFn
+	defer func() { nowFn = old }()
+	nowFn = func() time.Time { return time.Now().Add(-time.Hour) }
+	err := VerifySig(openpgp.EntityList{signer}, fprOf(signer), bytes.NewReader(data), sig)
+	if err == nil || !strings.Contains(err.Error(), "future") {
+		t.Fatalf("future-dated signature: %v", err)
+	}
+	nowFn = old
+	if err := VerifySig(openpgp.EntityList{signer}, fprOf(signer), bytes.NewReader(data), sig); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func serializeOne(t *testing.T, e *openpgp.Entity) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	if err := e.Serialize(&b); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+// Two hosts that differ in a revocation or in a signing subkey are not an
+// answer, whichever host holds the extra fact.
+func TestFetchKeyDivergence(t *testing.T) {
+	cases := map[string]func(e *openpgp.Entity){
+		"primary revoked": func(e *openpgp.Entity) {
+			if err := e.RevokeKey(packet.NoReason, "t", nil); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"signing subkey added": func(e *openpgp.Entity) {
+			if err := e.AddSigningSubkey(nil); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"subkey revoked": func(e *openpgp.Entity) {
+			if err := e.RevokeSubkey(&e.Subkeys[len(e.Subkeys)-1], packet.NoReason, "t", nil); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, mutate := range cases {
+		for _, swap := range []bool{false, true} {
+			e := newEntity(t, "k")
+			if name == "subkey revoked" || name == "signing subkey added" {
+				if err := e.AddSigningSubkey(nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := serializeOne(t, e)
+			mutate(e)
+			after := serializeOne(t, e)
+			a, b := before, after
+			if swap {
+				a, b = after, before
+			}
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/a":
+					w.Write(a)
+				case "/b":
+					w.Write(b)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			k := KeyPin{Fpr: fprOf(e), URLA: srv.URL + "/a", URLB: srv.URL + "/b"}
+			_, err := FetchKey(k, srv.Client())
+			srv.Close()
+			if err == nil || !strings.Contains(err.Error(), "diverge") {
+				t.Errorf("%s (swap=%v): %v", name, swap, err)
+			}
+		}
+	}
+}
+
+// go-crypto has no API to revoke one identity, so the identity branch is held
+// on in-memory entities.
+func TestSameKeyStateIdentityRevocation(t *testing.T) {
+	a, b := newEntity(t, "k"), newEntity(t, "k")
+	if err := sameKeyState(a, a); err != nil {
+		t.Fatal(err)
+	}
+	for name, id := range b.Identities {
+		a.Identities[name] = &openpgp.Identity{Name: name, Revocations: []*packet.Signature{{}}}
+		b.Identities[name] = id
+	}
+	if err := sameKeyState(a, b); err == nil || !strings.Contains(err.Error(), "identity") {
+		t.Fatalf("identity revocation on one side: %v", err)
+	}
+}
+
+// An entry that is wanted but is not a regular file: an entry that is wanted but is not a regular
+// file (a symlink standing in for a tarball) is refused by the file-type
+// check, not by the name check.
+func TestVerifySourcesRefusesWantedSymlink(t *testing.T) {
+	f := newFixture(t)
+	out := filepath.Join(t.TempDir(), "out")
+	if err := FetchSources(f.pins, f.keys, out, f.mirror, f.srv.Client()); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(out, "plain-1.tar.gz")
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(out, "PINS"), p); err != nil {
+		t.Skip(err)
+	}
+	err := VerifySources(f.pins, f.keys, out, f.mirror)
+	if err == nil || !strings.Contains(err.Error(), "unexpected entry") || !strings.Contains(err.Error(), "plain-1.tar.gz") {
+		t.Fatalf("symlink for a wanted file: %v", err)
+	}
+}
