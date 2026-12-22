@@ -376,8 +376,9 @@ func NewClient() *http.Client {
 
 // FetchSources downloads every tarball to be stored and every signature into
 // out (absent or empty), verifying each against its pinned sha256 and signer.
-// Mirror-held tarballs are read from mirrorDir and not copied. On error out
-// may hold partial files: the caller discards it.
+// Mirror-held tarballs are read from mirrorDir and not copied. On a failure
+// after out was accepted, out (which was absent or empty) is removed again; a
+// refusal of out itself leaves whatever is there untouched.
 func FetchSources(p *Pins, keys openpgp.EntityList, out, mirrorDir string, c *http.Client) error {
 	if err := checkEmptyDir(out); err != nil {
 		return err
@@ -385,6 +386,13 @@ func FetchSources(p *Pins, keys openpgp.EntityList, out, mirrorDir string, c *ht
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return err
 	}
+	if err := fetchInto(p, keys, out, mirrorDir, c); err != nil {
+		return errors.Join(err, os.RemoveAll(out))
+	}
+	return nil
+}
+
+func fetchInto(p *Pins, keys openpgp.EntityList, out, mirrorDir string, c *http.Client) error {
 	for _, s := range p.Srcs {
 		var sigb bytes.Buffer
 		if err := httpGet(c, s.SigURL, maxSigBytes, &sigb); err != nil {

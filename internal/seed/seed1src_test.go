@@ -390,11 +390,29 @@ func TestFetchSourcesRefusals(t *testing.T) {
 		p.Srcs = append([]SrcPin(nil), f.pins.Srcs...)
 		p.Srcs[0].SHA256 = strings.Repeat("0", 64)
 		FetchSources(&p, f.keys, d, f.mirror, f.srv.Client())
-		ents, _ := os.ReadDir(d)
-		for _, e := range ents {
-			if strings.HasPrefix(e.Name(), ".part-") || e.Name() == "plain-1.tar.gz" {
-				t.Fatalf("left %s", e.Name())
-			}
+		if _, err := os.Stat(d); err == nil {
+			t.Fatal("a refused fetch left its directory behind")
+		}
+	})
+	t.Run("a refused non-empty out is not deleted", func(t *testing.T) {
+		d := t.TempDir()
+		keep := filepath.Join(d, "keep")
+		os.WriteFile(keep, []byte("mine"), 0o644)
+		FetchSources(f.pins, f.keys, d, f.mirror, f.srv.Client())
+		if b, err := os.ReadFile(keep); err != nil || string(b) != "mine" {
+			t.Fatalf("the caller's file was destroyed: %v %q", err, b)
+		}
+	})
+	t.Run("an empty out is removed on failure too", func(t *testing.T) {
+		d := t.TempDir()
+		p := *f.pins
+		p.Srcs = append([]SrcPin(nil), f.pins.Srcs...)
+		p.Srcs[0].SHA256 = strings.Repeat("0", 64)
+		if err := FetchSources(&p, f.keys, d, f.mirror, f.srv.Client()); err == nil {
+			t.Fatal("accepted")
+		}
+		if _, err := os.Stat(d); err == nil {
+			t.Fatal("left behind")
 		}
 	})
 }

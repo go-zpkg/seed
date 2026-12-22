@@ -61,7 +61,7 @@ func sources1Cmd(getenv func(string) string, pin string) *cobra.Command {
 				return err
 			}
 			if err := seed.FetchSources(p, ring, dir, mirror, seed.NewClient()); err != nil {
-				return errors.Join(err, os.RemoveAll(dir))
+				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "%d sources verified into %s\n", len(p.Srcs), dir)
 			return nil
