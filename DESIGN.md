@@ -96,6 +96,17 @@ compared with `seedtool verify-repro`. seed1 is merged-usr, prefix /usr, loader
 `/lib64/ld-linux-x86-64.so.2`, native x86_64 only. make-4.2.1 and findutils-4.2.33
 are tried against glibc 2.41 first and upgraded only if they fail.
 
+PR 2 is the `cross` job (`seed1/cross.sh`), run under bwrap with the pass3 image
+as `/`, no network, sources read-only from the verified mirror and
+seed1-sources. It builds into `/seed1/tools` and `/seed1/sysroot`. Measured on a
+32-core offload host (JOBS=4): headers 8 s, binutils 95 s, gcc pass1 870 s,
+glibc 419 s, 1417 s in all, 1.6 GB output, about 7.5 GB peak. pass3's make 4.2.1,
+findutils 4.2.33, perl 5.42, Python 3.11.1 and bison 3.8.2 sufficed: no upgrade
+for these steps. rsync is absent in pass3, so the kernel headers use `make
+headers` plus a copy of the `.h` files instead of `headers_install`. The image
+is published as `seed0:lb-<commit>-cross`; the seed1-sources ref is recorded in
+`/seed1/sources.ref` (not yet in the provenance predicate).
+
 ## Not verified by the design review
 
 Guix comparison, Mes aarch64/TinyCC status, hex0 seed size, build times.

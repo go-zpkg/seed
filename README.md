@@ -58,6 +58,16 @@ publish them, with `publish --no-overwrite`, which refuses an existing tag. A ba
 signature, a checksum mismatch or a registry that cannot answer stops the run: it
 never falls back to upstream.
 
+### cross (M3)
+
+The `cross` job of `seed1.yml` (manual, `main` only, input `pass3-digest`)
+pulls pass3 by digest, the mirror and seed1-sources (both signature-verified),
+and runs `seed1/cross.sh` as root under bwrap with the pass3 rootfs as `/` and
+no network: Linux 6.12 UAPI headers, binutils 2.41 and gcc 15.2.0 (pass1) for
+`x86_64-seed-linux-gnu`, then glibc 2.41 (`--enable-kernel=5.4`, loader
+`/lib64/ld-linux-x86-64.so.2`). The result, `/seed1/tools` and `/seed1/sysroot`
+on top of pass3, is published as `ghcr.io/go-zpkg/seed0:lb-<commit>-cross`.
+
 The live-bootstrap tree is published the same way, for the same reason: a
 `git clone --recursive` reaches git.savannah.nongnu.org (the `mescc-tools`
 submodule) and GitHub at run time, and a build whose inputs depend on those
