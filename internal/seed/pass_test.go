@@ -250,8 +250,8 @@ func TestMalformedManifestsAreErrorsNotPanics(t *testing.T) {
 	}
 	// 1. The image itself.
 	put("lb-bad")
-	if _, err := PullMirror(host+"/go-zpkg/seed0:lb-bad", kp.PublicKeyString(), filepath.Join(t.TempDir(), "m"), nil); err == nil {
-		t.Error("malformed image manifest accepted")
+	if _, err := PullMirror(host+"/go-zpkg/seed0:lb-bad", kp.PublicKeyString(), filepath.Join(t.TempDir(), "m"), nil); err == nil || !strings.Contains(err.Error(), ": manifest: ") {
+		t.Errorf("malformed image manifest: %v", err)
 	}
 	// 2. The signature of an otherwise good image.
 	put("sha256-" + strings.TrimPrefix(pub.Digest, "sha256:") + ".sig")

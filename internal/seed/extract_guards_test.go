@@ -3,10 +3,14 @@ package seed
 import (
 	"archive/tar"
 	"bytes"
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Each refusal of ExtractTree and ListTar is pinned by the message it gives, so
@@ -23,15 +27,18 @@ func TestExtractTreeRefusalMessages(t *testing.T) {
 		ents []tar.Header
 		want string
 	}{
-		{"duplicate file", []tar.Header{f("a"), f("a")}, "duplicate"},
-		{"duplicate dir", []tar.Header{d("a"), d("a")}, "duplicate"},
-		{"duplicate symlink", []tar.Header{l("a", "x"), l("a", "y")}, "duplicate"},
+		// Case names must not hold the expected words: t.TempDir embeds the name
+		// in the path, and an OS error quotes the path.
+		{"file twice", []tar.Header{f("a"), f("a")}, "duplicate"},
+		{"dir twice", []tar.Header{d("a"), d("a")}, "duplicate"},
+		{"symlink twice", []tar.Header{l("a", "x"), l("a", "y")}, "duplicate"},
 		{"parent unlisted", []tar.Header{f("a/b")}, "parent directory"},
 		{"unsafe", []tar.Header{f("../x")}, "unsafe"},
 		{"device", []tar.Header{{Name: "n", Typeflag: tar.TypeChar}}, "not dir, file or symlink"},
-		{"dir name too long", []tar.Header{d(long)}, "name too long"},
-		{"symlink name too long", []tar.Header{l(long, "x")}, "name too long"},
-		{"file name too long", []tar.Header{f(long)}, "name too long"},
+		// The OS error of the creation, not the one a later chmod of the same path gives.
+		{"long dir", []tar.Header{d(long)}, "mkdir "},
+		{"long link", []tar.Header{l(long, "x")}, "symlink "},
+		{"long file", []tar.Header{f(long)}, "open "},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -42,6 +49,82 @@ func TestExtractTreeRefusalMessages(t *testing.T) {
 		})
 	}
 }
+
+// A NUL in a link target is refused by the tar reader itself (parsePAXRecord),
+// which is why ExtractTree has no check of its own: this pins that assumption.
+func TestTarReaderRefusesANULInALinkTarget(t *testing.T) {
+	rec := "16 linkpath=a\x00b\n"
+	var b bytes.Buffer
+	tw := tar.NewWriter(&b)
+	// The writer refuses to encode an extended header: write a regular entry,
+	// then turn its type into 'x' and redo the header checksum.
+	if err := tw.WriteHeader(&tar.Header{Name: "pax", Typeflag: tar.TypeReg, Size: int64(len(rec)), Mode: 0o644, Format: tar.FormatUSTAR}); err != nil {
+		t.Fatal(err)
+	}
+	tw.Write([]byte(rec))
+	if err := tw.WriteHeader(&tar.Header{Name: "l", Typeflag: tar.TypeSymlink, Linkname: "x", Mode: 0o777}); err != nil {
+		t.Fatal(err)
+	}
+	tw.Close()
+	raw := b.Bytes()
+	raw[156] = tar.TypeXHeader
+	copy(raw[148:156], "        ")
+	sum := 0
+	for _, c := range raw[:512] {
+		sum += int(c)
+	}
+	copy(raw[148:156], fmt.Sprintf("%06o\x00 ", sum))
+	err := ExtractTree(bytes.NewReader(raw), t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "invalid tar header") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// Failures of chmod, chtimes and close on a tree the process owns cannot be
+// provoked by a healthy filesystem; each is forced and must surface.
+func TestExtractTreeSurfacesTheOSFailures(t *testing.T) {
+	boom := errBoom
+	d := tar.Header{Name: "d/", Typeflag: tar.TypeDir, Mode: 0o755}
+	f := tar.Header{Name: "f", Typeflag: tar.TypeReg, Mode: 0o644}
+	failClose := func(name string) (io.WriteCloser, error) {
+		real, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return nil, err
+		}
+		return closeFails{real}, nil
+	}
+	cases := []struct {
+		name string
+		ents []tar.Header
+		set  func(restore func())
+	}{
+		{"dir chmod", []tar.Header{d}, func(r func()) { chmodFn = func(string, os.FileMode) error { return boom } }},
+		{"dir chtimes", []tar.Header{d}, func(r func()) { chtimeFn = func(string, time.Time, time.Time) error { return boom } }},
+		{"file chmod", []tar.Header{f}, func(r func()) { chmodFn = func(string, os.FileMode) error { return boom } }},
+		{"file chtimes", []tar.Header{f}, func(r func()) { chtimeFn = func(string, time.Time, time.Time) error { return boom } }},
+		{"file close", []tar.Header{f}, func(r func()) { createFn = failClose }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			sc, st, sf := chmodFn, chtimeFn, createFn
+			t.Cleanup(func() { chmodFn, chtimeFn, createFn = sc, st, sf })
+			c.set(nil)
+			err := ExtractTree(bytes.NewReader(rawTar(t, c.ents, "x")), t.TempDir())
+			if !errors.Is(err, boom) {
+				t.Fatalf("got %v, want boom", err)
+			}
+		})
+	}
+}
+
+type closeFails struct{ *os.File }
+
+func (c closeFails) Close() error {
+	c.File.Close()
+	return errBoom
+}
+
+var errBoom = errors.New("boom")
 
 func TestExtractTreeRefusesAMalformedTar(t *testing.T) {
 	garbage := bytes.Repeat([]byte("x"), 512)
@@ -84,11 +167,14 @@ func TestListTarRefusals(t *testing.T) {
 
 func TestOpenPublishedRefusals(t *testing.T) {
 	kp, _ := testKey(t)
-	if p, err := OpenPublished("not a ref", kp.PublicKeyString(), "", nil); err == nil || p != nil {
+	if p, err := OpenPublished("not a ref", kp.PublicKeyString(), "", nil); err == nil || p != nil || !strings.Contains(err.Error(), "reference") {
 		t.Errorf("bad ref: %v %v", p, err)
 	}
+	if p, err := OpenPublished("h/o/r:t", "", "", nil); err == nil || p != nil || !strings.Contains(err.Error(), "no trusted public key") {
+		t.Errorf("no pin: %v %v", p, err)
+	}
 	host := regHost(t, nil)
-	if p, err := OpenPublished(host+"/o/r:absent", kp.PublicKeyString(), "", nil); err == nil || p != nil {
+	if p, err := OpenPublished(host+"/o/r:absent", kp.PublicKeyString(), "", nil); !errors.Is(err, ErrTagAbsent) || p != nil {
 		t.Errorf("absent tag: %v %v", p, err)
 	}
 }
@@ -106,8 +192,9 @@ func TestPullImageIntoAnUnwritableParent(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Chmod(parent, 0o700) })
-	if _, err := PullImage(ref, kp.PublicKeyString(), "", filepath.Join(parent, "sub"), nil); err == nil {
-		t.Error("a directory that cannot be created was accepted")
+	// The refusal of the creation itself, not the later failure of the extraction.
+	if _, err := PullImage(ref, kp.PublicKeyString(), "", filepath.Join(parent, "sub"), nil); err == nil || !strings.Contains(err.Error(), "mkdir ") {
+		t.Errorf("a directory that cannot be created: %v", err)
 	}
 }
 

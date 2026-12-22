@@ -24,6 +24,20 @@ var (
 	maxTreeFiles       = 4 << 20
 )
 
+// The operations on the extracted tree whose failure cannot be provoked on a
+// healthy filesystem; variables only so a test can make them fail.
+var (
+	chmodFn  = os.Chmod
+	chtimeFn = os.Chtimes
+	createFn = func(name string) (io.WriteCloser, error) {
+		f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return nil, err
+		}
+		return f, nil
+	}
+)
+
 // PublishedLayer is the verified single layer of a published seed image.
 type PublishedLayer struct {
 	Repo   string // registry/repo, without the tag
@@ -132,9 +146,8 @@ func ExtractTree(r io.Reader, dir string) error {
 			}
 			dirs[rel] = h
 		case tar.TypeSymlink:
-			if strings.ContainsRune(h.Linkname, 0) {
-				return fmt.Errorf("tar entry %q: NUL in link target", h.Name)
-			}
+			// A NUL in the target cannot reach here: archive/tar's
+			// parsePAXRecord refuses one, and a ustar field ends at it.
 			if err := os.Symlink(h.Linkname, full); err != nil {
 				return err
 			}
@@ -161,10 +174,10 @@ func ExtractTree(r io.Reader, dir string) error {
 	for _, n := range names {
 		h := dirs[n]
 		full := filepath.Join(dir, filepath.FromSlash(n))
-		if err := os.Chmod(full, fileMode(h.Mode)); err != nil {
+		if err := chmodFn(full, fileMode(h.Mode)); err != nil {
 			return err
 		}
-		if err := os.Chtimes(full, time.Time{}, h.ModTime); err != nil {
+		if err := chtimeFn(full, time.Time{}, h.ModTime); err != nil {
 			return err
 		}
 	}
@@ -172,7 +185,7 @@ func ExtractTree(r io.Reader, dir string) error {
 }
 
 func writeFile(full string, r io.Reader, h *tar.Header) error {
-	f, err := os.OpenFile(full, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	f, err := createFn(full)
 	if err != nil {
 		return err
 	}
@@ -183,10 +196,10 @@ func writeFile(full string, r io.Reader, h *tar.Header) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	if err := os.Chmod(full, fileMode(h.Mode)); err != nil {
+	if err := chmodFn(full, fileMode(h.Mode)); err != nil {
 		return err
 	}
-	return os.Chtimes(full, time.Time{}, h.ModTime)
+	return chtimeFn(full, time.Time{}, h.ModTime)
 }
 
 // fileMode maps tar mode bits to a Go file mode, setuid, setgid and sticky included.

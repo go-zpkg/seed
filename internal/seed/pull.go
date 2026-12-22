@@ -183,12 +183,14 @@ func openLayer(tag name.Tag, pub []byte, expect string, opts []remote.Option) (*
 	if err != nil {
 		return nil, fmt.Errorf("fetch %s@%s: %w", repo, dg, err)
 	}
-	if err := verifySignature(repo, dg, pub, opts); err != nil {
-		return nil, err
-	}
+	// Parsed before the signature is read, only so that a manifest that is not
+	// one is refused by name; nothing of it is trusted until the signature holds.
 	m, err := img.Manifest()
 	if err != nil {
 		return nil, fmt.Errorf("%s@%s: manifest: %w", repo, dg, err)
+	}
+	if err := verifySignature(repo, dg, pub, opts); err != nil {
+		return nil, err
 	}
 	if len(m.Layers) != 1 || string(m.Layers[0].MediaType) != PayloadMediaType {
 		return nil, fmt.Errorf("%s@%s: want exactly one %s layer", repo, dg, PayloadMediaType)
