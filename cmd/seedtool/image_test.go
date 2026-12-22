@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -196,10 +197,53 @@ func TestMirrorPullRequireRefusesAnAbsentTag(t *testing.T) {
 
 func TestProvenanceBaseRefFileMissing(t *testing.T) {
 	f := newFixture(t)
-	args := f.provArgs(map[string]string{"pass": "pass2"})
+	// pass1 needs no base image, so only the read of the named file can refuse.
+	args := f.provArgs(nil)
 	args = append(args, "--base-ref-file", filepath.Join(t.TempDir(), "missing"))
 	if _, err := run(t, noEnv, args...); err == nil {
 		t.Error("a missing --base-ref-file was accepted")
+	}
+}
+
+// A published layer corrupted in transit must be refused with the stream's own
+// error, not reported as a comparison.
+func TestVerifyReproCorruptLayer(t *testing.T) {
+	inner := registry.New()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || !strings.Contains(r.URL.Path, "/blobs/") {
+			inner.ServeHTTP(w, r)
+			return
+		}
+		rec := httptest.NewRecorder()
+		inner.ServeHTTP(rec, r)
+		body := rec.Body.Bytes()
+		if len(body) > 0 && body[0] != '{' {
+			body[len(body)-1] ^= 0xff
+		}
+		for k, v := range rec.Header() {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(rec.Code)
+		_, _ = w.Write(body)
+	}))
+	defer srv.Close()
+	kp, err := sign.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := strings.TrimPrefix(srv.URL, "http://")
+	ref := host + "/o/r:t"
+	tree := filepath.Join(t.TempDir(), "tree")
+	put(t, filepath.Join(tree, "f"), "payload")
+	if _, err := runPinned(t, envKey(kp.SecretKeyFile("t")), kp.PublicKeyString(), "publish", "--ref", ref, "--dir", tree); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runPinned(t, noEnv, kp.PublicKeyString(), "verify-repro", "--ref", ref, "--dir", tree)
+	if err == nil {
+		t.Fatalf("a corrupted layer was accepted:\n%s", out)
+	}
+	if strings.Contains(err.Error(), "differs") {
+		t.Errorf("a corrupted layer was reported as a comparison: %v", err)
 	}
 }
 
