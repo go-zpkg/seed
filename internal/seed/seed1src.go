@@ -235,6 +235,9 @@ func (r legacyRing) KeysByIdUsage(id uint64, usage byte) []openpgp.Key {
 	return out
 }
 
+// nowFn is the clock; tests move it.
+var nowFn = time.Now
+
 // VerifySig checks that sig is a valid detached OpenPGP signature of data by
 // the key whose primary fingerprint is fpr. Key and binding expiry are not
 // judged (see below); revocation is.
@@ -248,13 +251,22 @@ func VerifySig(keys openpgp.EntityList, fpr string, data io.Reader, sig []byte) 
 			return err
 		}
 	}
-	pkt, err := packet.Read(bytes.NewReader(sig))
+	// Exactly one packet: the expiry judged below must be that of the packet
+	// the cryptographic check reads, not of a decoy placed first.
+	pr := packet.NewReader(bytes.NewReader(sig))
+	pkt, err := pr.Next()
 	if err != nil {
 		return fmt.Errorf("signature packet: %w", err)
 	}
 	s, ok := pkt.(*packet.Signature)
 	if !ok {
 		return fmt.Errorf("not a signature packet (%T)", pkt)
+	}
+	if _, err := pr.Next(); !errors.Is(err, io.EOF) {
+		return errors.New("more than one packet in a detached signature")
+	}
+	if s.CreationTime.After(nowFn()) {
+		return fmt.Errorf("signature created in the future (%s)", s.CreationTime.UTC().Format(time.RFC3339))
 	}
 	if s.SigLifetimeSecs != nil && *s.SigLifetimeSecs != 0 {
 		return errors.New("signature carries its own expiry")
@@ -506,20 +518,72 @@ func FetchKey(k KeyPin, c *http.Client) ([]byte, error) {
 		}
 		ents[i] = e
 	}
-	have := map[string]bool{}
-	for _, sk := range ents[1].Subkeys {
-		have[hex.EncodeToString(sk.PublicKey.Fingerprint)] = true
-	}
-	for _, sk := range ents[0].Subkeys {
-		if sk.Sig != nil && sk.Sig.FlagsValid && sk.Sig.FlagSign && !have[hex.EncodeToString(sk.PublicKey.Fingerprint)] {
-			return nil, fmt.Errorf("signing subkey %x of %s is listed by %s and not by %s", sk.PublicKey.Fingerprint, k.Fpr, k.URLA, k.URLB)
-		}
+	if err := sameKeyState(ents[0], ents[1]); err != nil {
+		return nil, fmt.Errorf("%s: hosts %s and %s diverge: %w", k.Fpr, k.URLA, k.URLB, err)
 	}
 	var out bytes.Buffer
 	if err := armorEntity(&out, ents[0]); err != nil {
 		return nil, err
 	}
 	return out.Bytes(), nil
+}
+
+// sameKeyState refuses two copies of one key that differ in what decides which
+// signatures to trust: the set of signing subkeys, and the revocations of the
+// primary key, of each identity and of each subkey. Copy A is what gets written,
+// so a revocation only host B knows would be silently dropped; neither host is
+// believed over the other.
+func sameKeyState(a, b *openpgp.Entity) error {
+	if len(a.Revocations) != len(b.Revocations) {
+		return fmt.Errorf("primary key has %d revocation(s) on one host, %d on the other", len(a.Revocations), len(b.Revocations))
+	}
+	for name, ia := range a.Identities {
+		if ib, ok := b.Identities[name]; ok && len(ia.Revocations) != len(ib.Revocations) {
+			return fmt.Errorf("identity %q: %d vs %d revocation(s)", name, len(ia.Revocations), len(ib.Revocations))
+		}
+	}
+	// An identity only one host lists is a difference too: it may be the one
+	// that is revoked, and go-crypto judges the key by its identities.
+	if len(a.Identities) != len(b.Identities) {
+		return errors.New("the hosts list different identities")
+	}
+	for name := range a.Identities {
+		if _, ok := b.Identities[name]; !ok {
+			return fmt.Errorf("identity %q is listed by one host only", name)
+		}
+	}
+	type sub struct{ revs int }
+	signing := func(e *openpgp.Entity) map[string]sub {
+		m := map[string]sub{}
+		for _, sk := range e.Subkeys {
+			// As legacyRing: a subkey with no flags subpacket may sign too.
+			if sk.Sig == nil || !sk.Sig.FlagsValid || sk.Sig.FlagSign {
+				m[hex.EncodeToString(sk.PublicKey.Fingerprint)] = sub{len(sk.Revocations)}
+			}
+		}
+		return m
+	}
+	have := map[string]bool{}
+	for _, sk := range b.Subkeys {
+		have[hex.EncodeToString(sk.PublicKey.Fingerprint)] = true
+	}
+	for _, sk := range a.Subkeys {
+		if sk.Sig != nil && sk.Sig.FlagsValid && sk.Sig.FlagSign && !have[hex.EncodeToString(sk.PublicKey.Fingerprint)] {
+			return fmt.Errorf("signing subkey %x is listed by one host only", sk.PublicKey.Fingerprint)
+		}
+	}
+	sa, sb := signing(a), signing(b)
+	for fp, x := range sa {
+		if y, ok := sb[fp]; !ok || x != y {
+			return fmt.Errorf("signing subkey %s differs between hosts (%d vs %d revocation(s))", fp, x.revs, y.revs)
+		}
+	}
+	for fp := range sb {
+		if _, ok := sa[fp]; !ok {
+			return fmt.Errorf("signing subkey %s is listed by one host only", fp)
+		}
+	}
+	return nil
 }
 
 // Seams: tests make the library calls fail or answer what no input can make
