@@ -97,6 +97,10 @@ func impossible[T any](v T, err error) T {
 	return v
 }
 
+// modeMask is the permission bits a layer never records. Settled by measuring
+// the published seed0 layer (see README, "Replaying a pass").
+const modeMask = 0o020
+
 // TarDir writes a reproducible tar of the regular files and directories under
 // dir: sorted, mtime 0, uid/gid 0, no names. Symlinks and special files are
 // refused except symlinks, which are kept as links (the rootfs holds many).
@@ -167,8 +171,17 @@ func TarDir(w io.Writer, dir string) error {
 
 // tarMode is the permission bits plus setuid, setgid and sticky, which Perm()
 // alone drops.
+//
+// Group-write is cleared: the build runs under the builder's umask, 002 on a
+// developer machine and 022 on a CI runner, and a layer must not depend on which.
 func tarMode(m fs.FileMode) int64 {
 	b := int64(m.Perm())
+	if m&fs.ModeSymlink != 0 {
+		// Linux makes every symlink 0777; macOS applies the umask to it. Record
+		// the Linux value so the layer does not depend on the host.
+		return 0o777
+	}
+	b &^= modeMask
 	if m&fs.ModeSetuid != 0 {
 		b |= 0o4000
 	}

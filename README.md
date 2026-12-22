@@ -17,7 +17,9 @@ Unmeasured until the first run: pass1 duration and disk use on a hosted runner.
 | Image | Content |
 | --- | --- |
 | `ghcr.io/go-zpkg/seed0-sources:lb-<commit>` | the flat distfile mirror, one layer, a reproducible tar |
-| `ghcr.io/go-zpkg/seed0:lb-<commit>` | live-bootstrap `pass1` rootfs (internal i686 stage) |
+| `ghcr.io/go-zpkg/seed0:lb-<commit>` | live-bootstrap `pass1` rootfs: stops at gcc-4.0.4 + musl-1.2.5 (gcc-4.7.4 is built in pass2) |
+| `ghcr.io/go-zpkg/seed0:lb-<commit>-pass2` | `pass2` rootfs, from the pass1 image by digest (through guile) |
+| `ghcr.io/go-zpkg/seed0:lb-<commit>-pass3` | `pass3` rootfs, from the pass2 image by digest: gcc-15.2.0 and musl-1.2.5 (the final seed0) |
 
 The mirror of a given live-bootstrap commit is published **once** and its tag
 is immutable: the workflow runs `seedtool mirror pull`, which takes
@@ -70,11 +72,41 @@ attestation). `mirror verify`
 refuses a missing file, a file whose SHA-256 is not the declared one, and a
 file nothing declares.
 
-Comparing the pass1 rootfs you built with the published `seed0` is **not** a
-claim this repository makes yet: whether pass1 is bit-for-bit reproducible on
-two machines has not been measured. What a replay does establish is that the
-published mirror matches the checksums live-bootstrap declares, and that every
-input of the build is named in the predicate.
+### Replaying a pass and checking it
+
+pass1 was measured to reproduce the published `seed0` layer file for file on a
+second machine (live-bootstrap 390b0f26, 4 cores; diffID
+`sha256:4dbb5186c1e7b3874bc714a47d1a647624f0b81dd4e9b2ca35a3b963c8ea6abf`).
+Archiving normalises the mode: the group-write bit is cleared on every entry
+(so umask 002 and 022 give the same layer) and symlinks are 0777. The same
+clearing applies to what the next pass starts from: a 1777 directory such as
+`/tmp` is published as 1757, and pass2 and pass3 see that mode.
+
+```sh
+# pass2 and pass3 start from the previous image: pull it, signature verified,
+# into live-bootstrap/target (an empty directory), then run the pass
+./seedtool image pull --ref ghcr.io/go-zpkg/seed0:lb-<commit> \
+    --dir live-bootstrap/target
+(cd live-bootstrap && ./rootfs.py --bwrap --external-sources --cores 4 \
+    --internal-ci pass2 --mirror "file://$PWD/../mirror")
+
+# compare the result with the published image, entry by entry
+./seedtool verify-repro --ref ghcr.io/go-zpkg/seed0:lb-<commit>-pass2 \
+    --dir live-bootstrap/target
+```
+
+`verify-repro` pulls the published layer (signature verified), lists the
+entries of your directory the same way, prints both layer diffIDs and every
+difference (type, size, sha256, link, uid, gid, mtime, mode), and exits non-zero
+unless they are identical. Use `--tar` for a tar you already have, `--layer-tar`
+to compare two local tars, `--expect-digest` to pin the image. Extract on Linux
+or on a case-sensitive volume: a case-insensitive filesystem cannot hold the
+tree (the linux headers have `xt_connmark.h` and `xt_CONNMARK.h`).
+
+Reproducibility of pass2 and pass3 is reported only once a second run has been
+compared; until then only the pass1 measurement above is claimed. A replay also
+establishes that the published mirror matches the checksums live-bootstrap
+declares, and that every input of the build is named in the predicate.
 
 ## Verify what is published
 

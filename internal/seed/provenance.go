@@ -22,6 +22,10 @@ func isHex40(s string) bool {
 	if len(s) != 40 {
 		return false
 	}
+	return isHexString(s)
+}
+
+func isHexString(s string) bool {
 	for _, c := range s {
 		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
 			return false
@@ -131,6 +135,7 @@ type Inputs struct {
 	Seeds       []FileSum
 	Mirror      *Mirror
 	MirrorRef   string // OCI reference of the published mirror, by digest, if any
+	BaseRef     string // <repo>@sha256:<hex> of the previous pass's image; required after pass1
 	Pass        string
 	Cores       string
 	RunURL      string
@@ -181,6 +186,29 @@ func Predicate(in Inputs) (map[string]any, error) {
 		mir["uri"] = in.MirrorRef
 	}
 	deps = append(deps, mir)
+	if in.BaseRef != "" {
+		if in.Pass == "pass1" {
+			return nil, errors.New("pass1 starts from the bootstrap seed, not from a published image: a base image reference is refused")
+		}
+		i := strings.LastIndex(in.BaseRef, "@sha256:")
+		hexd := ""
+		if i > 0 { // a repository must precede the digest
+			hexd = in.BaseRef[i+len("@sha256:"):]
+		}
+		if len(hexd) != 64 || !isHexString(hexd) {
+			return nil, fmt.Errorf("base image %q is not <repo>@sha256:<64 hex>", in.BaseRef)
+		}
+		deps = append(deps, map[string]any{
+			"name":   "base-image",
+			"uri":    in.BaseRef,
+			"digest": map[string]string{"sha256": hexd},
+			"annotations": map[string]any{
+				"role": "the previous pass's published image, whose rootfs this pass started from",
+			},
+		})
+	} else if in.Pass != "pass1" {
+		return nil, fmt.Errorf("%s starts from the previous pass's image: a base image reference is required", in.Pass)
+	}
 	for _, s := range in.Seeds {
 		deps = append(deps, map[string]any{"name": "seed:" + s.Name, "digest": map[string]string{"sha256": s.SHA256}})
 	}

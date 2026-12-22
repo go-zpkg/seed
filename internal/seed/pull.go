@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -64,55 +65,19 @@ type PulledMirror struct {
 // The caller must still check the files against live-bootstrap's checksums
 // (VerifyMirror): the signature says who published, not that the content is right.
 func PullMirror(ref, pin, dir string, opts []remote.Option) (PulledMirror, error) {
-	if pin == "" {
-		return PulledMirror{}, errors.New("no trusted public key: refusing to pull unverified")
-	}
-	_, pub, err := sign.ParsePublicKey(pin)
-	if err != nil {
-		return PulledMirror{}, fmt.Errorf("trusted public key: %w", err)
-	}
-	parsed, err := name.ParseReference(ref)
-	if err != nil {
-		return PulledMirror{}, fmt.Errorf("reference %q: %w", ref, err)
-	}
-	tag, ok := parsed.(name.Tag)
-	if !ok {
-		return PulledMirror{}, fmt.Errorf("reference %q must carry a tag", ref)
-	}
-	if ents, err := os.ReadDir(dir); err == nil && len(ents) > 0 {
-		return PulledMirror{}, fmt.Errorf("%s is not empty", dir)
-	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return PulledMirror{}, err
-	}
-
-	dg, exists, err := resolveTag(tag, opts)
+	tag, pub, err := parseTrusted(ref, pin)
 	if err != nil {
 		return PulledMirror{}, err
 	}
-	if !exists {
-		return PulledMirror{}, fmt.Errorf("%s: %w", ref, ErrTagAbsent)
-	}
-	repo := tag.Context()
-	// By digest, so the image verified is the image read, whatever the tag does next.
-	img, err := remote.Image(repo.Digest(dg.String()), opts...)
-	if err != nil {
-		return PulledMirror{}, fmt.Errorf("fetch %s@%s: %w", repo, dg, err)
-	}
-	if err := verifySignature(repo, dg, pub, opts); err != nil {
+	if err := checkEmptyDir(dir); err != nil {
 		return PulledMirror{}, err
 	}
-	// remote.Image holds the manifest it fetched and parsed: asking again cannot fail.
-	m := impossible(img.Manifest())
-	if len(m.Layers) != 1 || string(m.Layers[0].MediaType) != PayloadMediaType {
-		return PulledMirror{}, fmt.Errorf("%s@%s: want exactly one %s layer", repo, dg, PayloadMediaType)
-	}
-	// Layers derives from the manifest just checked to hold one layer.
-	layers := impossible(img.Layers())
-	rc, err := layers[0].Uncompressed()
+	l, err := openLayer(tag, pub, "", opts)
 	if err != nil {
-		return PulledMirror{}, fmt.Errorf("%s@%s: %w", repo, dg, err)
+		return PulledMirror{}, err
 	}
-	defer rc.Close()
+	defer l.rc.Close()
+	repo, dg := l.repo, l.dg
 
 	_, statErr := os.Stat(dir)
 	created := errors.Is(statErr, os.ErrNotExist)
@@ -121,29 +86,154 @@ func PullMirror(ref, pin, dir string, opts []remote.Option) (PulledMirror, error
 	}
 	// The layer's digest is checked only when its stream is read to the end, and
 	// a tar reader stops at its own trailer: drain, and treat a mismatch as fatal.
-	err = extractFlat(rc, dir)
+	err = extractFlat(l.rc, dir)
 	if err == nil {
-		if _, derr := io.Copy(io.Discard, rc); derr != nil {
-			err = fmt.Errorf("layer: %w", derr)
-		}
+		err = drainLayer(l.rc)
 	}
 	if err != nil {
-		if created {
-			os.RemoveAll(dir)
-		} else {
-			clearDir(dir)
-		}
+		err = errors.Join(err, discard(dir, created))
 		return PulledMirror{}, fmt.Errorf("%s@%s: %w", repo, dg, err)
 	}
 	return PulledMirror{Repo: repo.Name(), Digest: dg.String()}, nil
 }
 
-// clearDir removes the entries of dir, leaving dir itself.
-func clearDir(dir string) {
-	ents, _ := os.ReadDir(dir)
-	for _, e := range ents {
-		os.RemoveAll(filepath.Join(dir, e.Name()))
+// maxTrailer bounds what a layer may hold after the tar's own end marker (the
+// writer pads at most a record); a variable only so a test can lower it.
+var maxTrailer int64 = 1 << 20
+
+// ErrTrailer is returned when a layer carries more than maxTrailer bytes after
+// the end of its tar.
+var ErrTrailer = errors.New("layer holds data after the end of its tar")
+
+// drainLayer reads the rest of a layer after its tar has ended, so that the
+// registry library can check the digest at end of stream, but not without
+// bound: a layer is a tar, and what follows it is at most padding.
+func drainLayer(rc io.Reader) error {
+	n, err := io.Copy(io.Discard, io.LimitReader(rc, maxTrailer+1))
+	if err != nil {
+		return fmt.Errorf("layer: %w", err)
 	}
+	if n > maxTrailer {
+		return fmt.Errorf("layer: %w (more than %d bytes)", ErrTrailer, maxTrailer)
+	}
+	return nil
+}
+
+// parseTrusted checks the pin and parses ref, which must carry a tag.
+func parseTrusted(ref, pin string) (name.Tag, []byte, error) {
+	if pin == "" {
+		return name.Tag{}, nil, errors.New("no trusted public key: refusing to pull unverified")
+	}
+	_, pub, err := sign.ParsePublicKey(pin)
+	if err != nil {
+		return name.Tag{}, nil, fmt.Errorf("trusted public key: %w", err)
+	}
+	parsed, err := name.ParseReference(ref)
+	if err != nil {
+		return name.Tag{}, nil, fmt.Errorf("reference %q: %w", ref, err)
+	}
+	tag, ok := parsed.(name.Tag)
+	if !ok {
+		return name.Tag{}, nil, fmt.Errorf("reference %q must carry a tag", ref)
+	}
+	return tag, pub, nil
+}
+
+// checkEmptyDir refuses a directory that holds anything; an absent one is fine.
+func checkEmptyDir(dir string) error {
+	ents, err := os.ReadDir(dir)
+	if err == nil && len(ents) > 0 {
+		return fmt.Errorf("%s is not empty", dir)
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// openedLayer is the single layer of a seed image whose signature verified.
+type openedLayer struct {
+	repo name.Repository
+	dg   v1.Hash // of the image manifest
+	rc   io.ReadCloser
+}
+
+// openLayer resolves tag, fetches the image by digest, verifies its signature
+// under pub and opens its one payload layer. When expect is not empty the tag
+// must resolve to exactly that digest. The layer's own digest is only checked at
+// the end of the stream. A manifest the registry served that does not parse is
+// an error, never a panic.
+func openLayer(tag name.Tag, pub []byte, expect string, opts []remote.Option) (*openedLayer, error) {
+	dg, exists, err := resolveTag(tag, opts)
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, fmt.Errorf("%s: %w", tag, ErrTagAbsent)
+	}
+	if expect != "" && dg.String() != expect {
+		return nil, fmt.Errorf("%s resolves to %s, not the expected %s", tag, dg, expect)
+	}
+	repo := tag.Context()
+	// By digest, so the image verified is the image read, whatever the tag does next.
+	img, err := remote.Image(repo.Digest(dg.String()), opts...)
+	if err != nil {
+		return nil, fmt.Errorf("fetch %s@%s: %w", repo, dg, err)
+	}
+	// Parsed before the signature is read, only so that a manifest that is not
+	// one is refused by name; nothing of it is trusted until the signature holds.
+	m, err := img.Manifest()
+	if err != nil {
+		return nil, fmt.Errorf("%s@%s: manifest: %w", repo, dg, err)
+	}
+	if err := verifySignature(repo, dg, pub, opts); err != nil {
+		return nil, err
+	}
+	if len(m.Layers) != 1 || string(m.Layers[0].MediaType) != PayloadMediaType {
+		return nil, fmt.Errorf("%s@%s: want exactly one %s layer", repo, dg, PayloadMediaType)
+	}
+	// Layers derives from the manifest just checked to hold one layer.
+	layers := impossible(img.Layers())
+	rc, err := layers[0].Uncompressed()
+	if err != nil {
+		return nil, fmt.Errorf("%s@%s: %w", repo, dg, err)
+	}
+	return &openedLayer{repo: repo, dg: dg, rc: rc}, nil
+}
+
+// removeAllFn is os.RemoveAll; a variable so a test can make the cleanup fail.
+var removeAllFn = os.RemoveAll
+
+// discard removes what a failed pull wrote into dir: dir itself when the pull
+// created it, else only its entries. A tampered stream can leave a directory
+// that is not writable (mode 0500) with files inside, which RemoveAll cannot
+// delete, so every directory below dir is made writable first. A failure to
+// remove is returned, never dropped: unverified bytes must not stay unannounced.
+func discard(dir string, created bool) error {
+	var errs []error
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			// Best effort: a directory that cannot be opened is reported by the removal below.
+			_ = os.Chmod(p, 0o700)
+		}
+		return nil
+	})
+	if created {
+		if err := removeAllFn(dir); err != nil {
+			errs = append(errs, err)
+		}
+		return errors.Join(errs...)
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range ents {
+		if err := removeAllFn(filepath.Join(dir, e.Name())); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // verifySignature reads the cosign-style signature of the image dg of repo and
@@ -156,7 +246,11 @@ func verifySignature(repo name.Repository, dg v1.Hash, pub []byte, opts []remote
 	if err != nil {
 		return fmt.Errorf("signature %s: %w", sigTag, err)
 	}
-	sm := impossible(sigImg.Manifest()) // already fetched and parsed by remote.Image
+	// remote.Image does not parse the manifest: a malformed one is served data.
+	sm, err := sigImg.Manifest()
+	if err != nil {
+		return fmt.Errorf("signature %s: manifest: %w", sigTag, err)
+	}
 	if len(sm.Layers) != 1 || string(sm.Layers[0].MediaType) != SimpleSigningMediaType {
 		return fmt.Errorf("signature %s: want exactly one %s layer", sigTag, SimpleSigningMediaType)
 	}

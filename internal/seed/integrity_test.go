@@ -233,7 +233,11 @@ func TestTarMode(t *testing.T) {
 		{0o755, 0o755},
 		{0o644 | fs.ModeSetuid, 0o4644},
 		{0o755 | fs.ModeSetgid, 0o2755},
-		{0o777 | fs.ModeSticky | fs.ModeDir, 0o1777},
+		{0o777 | fs.ModeSticky | fs.ModeDir, 0o1757},
+		{0o775, 0o755},
+		{0o664, 0o644},
+		{0o755 | fs.ModeSymlink, 0o777},
+		{0o777 | fs.ModeSymlink, 0o777},
 		{0o750 | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky, 0o7750},
 	} {
 		if got := tarMode(c.in); got != c.want {

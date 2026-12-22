@@ -38,7 +38,8 @@ func rootCmd(getenv func(string) string, pin string) *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: false,
 	}
-	root.AddCommand(mirrorCmd(getenv, pin), provenanceCmd(), publishCmd(getenv, pin), checkKeyCmd(getenv, pin))
+	root.AddCommand(mirrorCmd(getenv, pin), provenanceCmd(), publishCmd(getenv, pin), checkKeyCmd(getenv, pin),
+		imageCmd(getenv, pin), verifyReproCmd(getenv, pin))
 	return root
 }
 
@@ -104,6 +105,7 @@ func mirrorCmd(getenv func(string) string, pin string) *cobra.Command {
 // checksum mismatch or an unreachable registry fails the run.
 func pullCmd(getenv func(string) string, pin string) *cobra.Command {
 	var ref, lb, dir, refOut, statusOut string
+	var require bool
 	c := &cobra.Command{
 		Use:   "pull",
 		Short: "pull the signed mirror image and verify it; report `absent` when the tag does not exist",
@@ -114,6 +116,9 @@ func pullCmd(getenv func(string) string, pin string) *cobra.Command {
 				return err
 			}
 			res, err := seed.PullMirror(ref, pin, dir, seed.DefaultAuth(getenv))
+			if errors.Is(err, seed.ErrTagAbsent) && require {
+				return fmt.Errorf("%w (--require: a later pass never goes upstream)", err)
+			}
 			if errors.Is(err, seed.ErrTagAbsent) {
 				fmt.Fprintf(cmd.OutOrStdout(), "absent %s\n", ref)
 				return appendStatus(statusOut, "absent")
@@ -143,6 +148,7 @@ func pullCmd(getenv func(string) string, pin string) *cobra.Command {
 	fl.StringVar(&lb, "lb-dir", "", "live-bootstrap checkout")
 	fl.StringVar(&dir, "mirror-dir", "", "directory to fill (absent or empty)")
 	fl.StringVar(&refOut, "ref-out", "", "write <repo>@<digest> of the pulled image to this file")
+	fl.BoolVar(&require, "require", false, "treat an absent tag as an error (passes after the first never fetch upstream)")
 	fl.StringVar(&statusOut, "status-out", "", "append `mirror=pulled` or `mirror=absent` to this file (GITHUB_OUTPUT)")
 	for _, n := range []string{"ref", "lb-dir", "mirror-dir"} {
 		_ = c.MarkFlagRequired(n)
@@ -151,7 +157,10 @@ func pullCmd(getenv func(string) string, pin string) *cobra.Command {
 }
 
 // appendStatus appends "mirror=<state>" to path; with no path it does nothing.
-func appendStatus(path, state string) error {
+func appendStatus(path, state string) error { return appendKV(path, "mirror", state) }
+
+// appendKV appends "key=value" to path; with no path it does nothing.
+func appendKV(path, key, state string) error {
 	if path == "" {
 		return nil
 	}
@@ -159,7 +168,7 @@ func appendStatus(path, state string) error {
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(f, "mirror=%s\n", state)
+	_, err = fmt.Fprintf(f, "%s=%s\n", key, state)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -168,7 +177,7 @@ func appendStatus(path, state string) error {
 
 func provenanceCmd() *cobra.Command {
 	var in seed.Inputs
-	var lb, subFile, mirrorDir, mirrorRefFile, out string
+	var lb, subFile, mirrorDir, mirrorRefFile, baseRefFile, out string
 	c := &cobra.Command{
 		Use:   "provenance",
 		Short: "write the SLSA provenance predicate of one build",
@@ -213,6 +222,13 @@ func provenanceCmd() *cobra.Command {
 				}
 				in.MirrorRef = strings.TrimSpace(string(rb))
 			}
+			if baseRefFile != "" {
+				bb, err := os.ReadFile(baseRefFile)
+				if err != nil {
+					return err
+				}
+				in.BaseRef = strings.TrimSpace(string(bb))
+			}
 			p, err := seed.Predicate(in)
 			if err != nil {
 				return err
@@ -226,7 +242,8 @@ func provenanceCmd() *cobra.Command {
 	fl.StringVar(&subFile, "submodule-status", "", "file holding `git submodule status --recursive`")
 	fl.StringVar(&mirrorDir, "mirror-dir", "", "flat distfile mirror directory (re-measured and re-verified)")
 	fl.StringVar(&mirrorRefFile, "mirror-ref-file", "", "file written by `publish --ref-out` for the mirror image")
-	fl.StringVar(&in.Pass, "pass", "", "live-bootstrap pass (pass1)")
+	fl.StringVar(&baseRefFile, "base-ref-file", "", "file written by `image pull --ref-out`: the previous pass's image this build started from")
+	fl.StringVar(&in.Pass, "pass", "", "live-bootstrap pass (pass1, pass2 or pass3)")
 	fl.StringVar(&in.Cores, "cores", "", "cores given to the build")
 	fl.StringVar(&in.RunURL, "run-url", "", "URL of the workflow run")
 	fl.StringVar(&in.WorkflowRef, "workflow-ref", "", "workflow ref that ran")
@@ -239,7 +256,7 @@ func provenanceCmd() *cobra.Command {
 }
 
 func publishCmd(getenv func(string) string, pin string) *cobra.Command {
-	var ref, dir, file, predicate, keyEnv, source, refOut string
+	var ref, dir, file, predicate, keyEnv, source, refOut, digestOut string
 	var noOverwrite bool
 	c := &cobra.Command{
 		Use:   "publish",
@@ -292,10 +309,14 @@ func publishCmd(getenv func(string) string, pin string) *cobra.Command {
 					return err
 				}
 			}
+			if err := appendKV(digestOut, "digest", res.Digest); err != nil {
+				return err
+			}
 			return printPublished(cmd.OutOrStdout(), res)
 		},
 	}
 	c.Flags().StringVar(&refOut, "ref-out", "", "write <repo>@<digest> of the pushed image to this file")
+	c.Flags().StringVar(&digestOut, "digest-out", "", "append `digest=sha256:<hex>` to this file (GITHUB_OUTPUT)")
 	fl := c.Flags()
 	fl.BoolVar(&noOverwrite, "no-overwrite", false, "refuse when the tag already exists (immutable tags)")
 	fl.StringVar(&ref, "ref", "", "registry/repo:tag to push")
