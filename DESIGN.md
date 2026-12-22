@@ -45,6 +45,10 @@ target of the x86 seed.
   `lb-<LB_COMMIT>` is immutable: CI pulls and verifies it (signature, then
   live-bootstrap's checksums) and contacts upstream only when the tag is absent;
   a verification failure never falls back to upstream.
+- The live-bootstrap tree itself (`.git` and submodules, which reach
+  git.savannah.nongnu.org) follows the same rule: published once as
+  `ghcr.io/go-zpkg/seed0-lb:lb-<LB_COMMIT>`, immutable, signature-verified on
+  every pull, upstream contacted only when the tag is absent.
 - Outputs: `ghcr.io/go-zpkg/seed0` (i686 musl gcc-15), `ghcr.io/go-zpkg/seed1`
   (x86_64 and aarch64 glibc toolchains). Signed with `ZPKG_SIGNING_KEY`.
 - Provenance (in-toto/SLSA) records: live-bootstrap commit, bootstrap-seeds

@@ -87,6 +87,8 @@ jobs:
       - uses: ./.github/actions/lb-setup
         with:
           lb-commit: ${{ env.LB_COMMIT }}
+          signing-key: ${{ secrets.ZPKG_SIGNING_KEY }}
+          oci-password: ${{ secrets.GITHUB_TOKEN }}
       - name: pull the published distfile mirror, if there is one
         # The mirror of this LB_COMMIT is published once, signed, and never
         # re-fetched: when the tag exists it is pulled, its signature checked
@@ -185,6 +187,8 @@ jobs:
       - uses: ./.github/actions/lb-setup
         with:
           lb-commit: ${{ env.LB_COMMIT }}
+          signing-key: ${{ secrets.ZPKG_SIGNING_KEY }}
+          oci-password: ${{ secrets.GITHUB_TOKEN }}
       - name: pull the pass1 image, by the digest pass1 published
         env:
           BASE_DIGEST: ${{ needs.pass1.outputs.digest }}
@@ -271,6 +275,8 @@ jobs:
       - uses: ./.github/actions/lb-setup
         with:
           lb-commit: ${{ env.LB_COMMIT }}
+          signing-key: ${{ secrets.ZPKG_SIGNING_KEY }}
+          oci-password: ${{ secrets.GITHUB_TOKEN }}
       - name: pull the pass2 image, by the digest pass2 published
         env:
           BASE_DIGEST: ${{ inputs.start-at == 'pass3' && inputs.pass2-digest || needs.pass2.outputs.digest }}

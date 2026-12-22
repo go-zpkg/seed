@@ -14,13 +14,20 @@ import (
 // imageCmd groups the commands on a published seed image.
 func imageCmd(getenv func(string) string, pin string) *cobra.Command {
 	m := &cobra.Command{Use: "image", Short: "published seed image commands"}
-	var ref, expect, dir, refOut string
+	var ref, expect, dir, refOut, statusOut string
+	var absentOK bool
 	pull := &cobra.Command{
 		Use:   "pull",
 		Short: "pull a signed seed image and extract its rootfs (the input of the next pass)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			res, err := seed.PullImage(ref, pin, expect, dir, seed.DefaultAuth(getenv))
+			if errors.Is(err, seed.ErrTagAbsent) && absentOK {
+				// Only a definitive "no such tag" gets here; a bad signature, a
+				// wrong digest or an unreachable registry stay errors.
+				fmt.Fprintf(cmd.OutOrStdout(), "absent %s\n", ref)
+				return appendKV(statusOut, "image", "absent")
+			}
 			if err != nil {
 				return err
 			}
@@ -30,10 +37,12 @@ func imageCmd(getenv func(string) string, pin string) *cobra.Command {
 				}
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "pulled %s@%s into %s\n", res.Repo, res.Digest, dir)
-			return nil
+			return appendKV(statusOut, "image", "pulled")
 		},
 	}
 	fl := pull.Flags()
+	fl.BoolVar(&absentOK, "absent-ok", false, "report an absent tag (exit 0, nothing written) instead of failing; any other failure still fails")
+	fl.StringVar(&statusOut, "status-out", "", "append `image=pulled` or `image=absent` to this file (GITHUB_OUTPUT)")
 	fl.StringVar(&ref, "ref", "", "registry/repo:tag of the published image")
 	fl.StringVar(&expect, "expect-digest", "", "sha256:<hex> the tag must resolve to (refuse otherwise)")
 	fl.StringVar(&dir, "dir", "", "directory to fill (absent or empty)")
