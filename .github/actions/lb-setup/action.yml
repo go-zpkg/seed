@@ -1,0 +1,51 @@
+name: lb-setup
+description: >
+  Everything a live-bootstrap pass needs before its own steps: free disk,
+  seedtool, bubblewrap with its AppArmor profile, and live-bootstrap at the pin
+  with its submodule status recorded. Holds no secret.
+
+inputs:
+  lb-commit:
+    description: the live-bootstrap commit to build (40 hex)
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: free runner disk
+      # A pass writes up to 9 GiB on top of the mirror and the image it starts
+      # from; the hosted image ships several large toolchains this build never uses.
+      shell: bash
+      run: |
+        df -h / /mnt || true
+        sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+        sudo apt-get clean
+        df -h / /mnt || true
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+      with:
+        go-version-file: go.mod
+    - name: build seedtool
+      shell: bash
+      run: go build -o "$RUNNER_TEMP/seedtool" ./cmd/seedtool
+    - name: install bubblewrap
+      shell: bash
+      run: sudo apt-get install -y bubblewrap
+    - name: live-bootstrap at the pin
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        repository: fosslinux/live-bootstrap
+        ref: ${{ inputs.lb-commit }}
+        path: live-bootstrap
+        submodules: recursive
+        fetch-depth: 0
+        persist-credentials: false
+    - name: allow unprivileged user namespaces for bwrap
+      # The profile is the one live-bootstrap ships and CI-tests at the pin.
+      shell: bash
+      run: |
+        sudo cp live-bootstrap/.github/workflows/bwrap.apparmor /etc/apparmor.d/bwrap
+        sudo systemctl reload apparmor
+    - name: record the checkout
+      shell: bash
+      working-directory: live-bootstrap
+      run: git submodule status --recursive > "$RUNNER_TEMP/submodules.txt"

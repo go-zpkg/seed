@@ -1,11 +1,18 @@
 name: seed
 
-# Builds the live-bootstrap pass1 rootfs from the pinned commit on a GitHub-hosted
-# runner, from a distfile mirror whose every file is checked against the checksums
-# live-bootstrap declares, and publishes both, signed, with a SLSA provenance
-# attestation. Manual only: a publish is a decision, not a side effect of a push.
+# Builds the live-bootstrap rootfs from the pinned commit on GitHub-hosted
+# runners in three chained passes, as live-bootstrap's own bwrap.yml does, from a
+# distfile mirror whose every file is checked against the checksums live-bootstrap
+# declares. Each pass publishes its rootfs, signed, with a SLSA provenance
+# attestation; the next pass starts from that published image, pulled by digest
+# with its signature verified, never from an Actions artifact.
 #
-# Shape follows live-bootstrap's own .github/workflows/bwrap.yml at the pin.
+#   pass1  seed0:lb-<commit>        ends at the manifest's INTERNAL_CI==pass1 break
+#   pass2  seed0:lb-<commit>-pass2  from the pass1 digest
+#   pass3  seed0:lb-<commit>-pass3  from the pass2 digest; the final seed0
+#
+# Manual only: a publish is a decision, not a side effect of a push.
+# Shape follows live-bootstrap's .github/workflows/bwrap.yml at the pin.
 
 on:
   workflow_dispatch:
@@ -18,6 +25,11 @@ on:
 permissions:
   contents: read
 
+# One chain at a time: two runs would race on the tags they publish.
+concurrency:
+  group: seed-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   # The live-bootstrap commit this repository builds. A bump is a PR that replays
   # the chain; see README.md.
@@ -28,6 +40,7 @@ jobs:
     # Refuse before the long build when the signing secret is missing: the
     # publish steps are fail-closed too, this only saves the hours.
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     # The signing key is an environment secret: only the branches the environment
     # allows (main) can read it. The ref test is a second line; a workflow edited
     # on another branch can drop it, which is why the environment rule matters.
@@ -45,44 +58,26 @@ jobs:
           SIGNING_KEY: ${{ secrets.ZPKG_SIGNING_KEY }}
         run: go run ./cmd/seedtool check-key
 
-  seed:
+  pass1:
     needs: preflight
     runs-on: ubuntu-24.04
-    timeout-minutes: 350
+    # Measured on 4 cores: 31 min.
+    timeout-minutes: 120
     environment: seed-publish
     if: github.ref == 'refs/heads/main'
     permissions:
       contents: read
       packages: write
       id-token: none
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+      - uses: ./.github/actions/lb-setup
         with:
-          go-version-file: go.mod
-      - name: build seedtool
-        run: go build -o "$RUNNER_TEMP/seedtool" ./cmd/seedtool
-      - name: install bubblewrap and its AppArmor profile
-        run: sudo apt-get install -y bubblewrap
-      - name: live-bootstrap at the pin
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          repository: fosslinux/live-bootstrap
-          ref: ${{ env.LB_COMMIT }}
-          path: live-bootstrap
-          submodules: recursive
-          fetch-depth: 0
-          persist-credentials: false
-      - name: allow unprivileged user namespaces for bwrap
-        # The profile is the one live-bootstrap ships and CI-tests at the pin.
-        run: |
-          sudo cp live-bootstrap/.github/workflows/bwrap.apparmor /etc/apparmor.d/bwrap
-          sudo systemctl reload apparmor
-      - name: record the checkout
-        working-directory: live-bootstrap
-        run: git submodule status --recursive > "$RUNNER_TEMP/submodules.txt"
+          lb-commit: ${{ env.LB_COMMIT }}
       - name: pull the published distfile mirror, if there is one
         # The mirror of this LB_COMMIT is published once, signed, and never
         # re-fetched: when the tag exists it is pulled, its signature checked
@@ -147,6 +142,7 @@ jobs:
           --runner-image "ubuntu-24.04 ${ImageVersion}"
           --out "$RUNNER_TEMP/predicate.json"
       - name: publish the pass1 rootfs
+        id: publish
         env:
           SIGNING_KEY: ${{ secrets.ZPKG_SIGNING_KEY }}
           OCI_USERNAME: ${{ github.actor }}
@@ -156,3 +152,165 @@ jobs:
           --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}
           --dir live-bootstrap/target
           --predicate "$RUNNER_TEMP/predicate.json"
+          --digest-out "$GITHUB_OUTPUT"
+
+  pass2:
+    needs: pass1
+    runs-on: ubuntu-24.04
+    # Measured on 4 cores: 3 h 21 (guile alone 4468 s). If this ever runs out,
+    # split the pass at guile rather than raising the cap.
+    timeout-minutes: 345
+    environment: seed-publish
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+      id-token: none
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/lb-setup
+        with:
+          lb-commit: ${{ env.LB_COMMIT }}
+      - name: pull the pass1 image, by the digest pass1 published
+        env:
+          BASE_DIGEST: ${{ needs.pass1.outputs.digest }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" image pull
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}
+          --expect-digest "$BASE_DIGEST"
+          --dir live-bootstrap/target
+          --ref-out "$RUNNER_TEMP/base.ref"
+      - name: pull the published distfile mirror (never upstream)
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" mirror pull --require
+          --ref ghcr.io/go-zpkg/seed0-sources:lb-${{ env.LB_COMMIT }}
+          --lb-dir live-bootstrap --mirror-dir "$RUNNER_TEMP/mirror"
+          --ref-out "$RUNNER_TEMP/mirror.ref"
+      - name: copy distfiles
+        working-directory: live-bootstrap
+        run: ./download-distfiles.sh "file://$RUNNER_TEMP/mirror"
+      - name: pass2, offline, from the mirror
+        working-directory: live-bootstrap
+        env:
+          CORES: ${{ inputs.cores }}
+        run: >
+          ./rootfs.py --bwrap --external-sources --cores "$CORES"
+          --internal-ci pass2 --mirror "file://$RUNNER_TEMP/mirror"
+      - name: write the provenance predicate
+        env:
+          CORES: ${{ inputs.cores }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: >
+          "$RUNNER_TEMP/seedtool" provenance
+          --lb-dir live-bootstrap --lb-commit ${{ env.LB_COMMIT }}
+          --submodule-status "$RUNNER_TEMP/submodules.txt"
+          --mirror-dir "$RUNNER_TEMP/mirror"
+          --mirror-ref-file "$RUNNER_TEMP/mirror.ref"
+          --base-ref-file "$RUNNER_TEMP/base.ref"
+          --pass pass2 --cores "$CORES"
+          --run-url "$RUN_URL"
+          --workflow-ref "$WORKFLOW_REF"
+          --runner-image "ubuntu-24.04 ${ImageVersion}"
+          --out "$RUNNER_TEMP/predicate.json"
+      - name: publish the pass2 rootfs
+        id: publish
+        env:
+          SIGNING_KEY: ${{ secrets.ZPKG_SIGNING_KEY }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" publish
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-pass2
+          --dir live-bootstrap/target
+          --predicate "$RUNNER_TEMP/predicate.json"
+          --digest-out "$GITHUB_OUTPUT"
+
+  pass3:
+    needs: pass2
+    runs-on: ubuntu-24.04
+    # Measured on 4 cores: 1 h 56 (gcc-15.2.0 alone 5029 s).
+    timeout-minutes: 345
+    environment: seed-publish
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+      id-token: none
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/lb-setup
+        with:
+          lb-commit: ${{ env.LB_COMMIT }}
+      - name: pull the pass2 image, by the digest pass2 published
+        env:
+          BASE_DIGEST: ${{ needs.pass2.outputs.digest }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" image pull
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-pass2
+          --expect-digest "$BASE_DIGEST"
+          --dir live-bootstrap/target
+          --ref-out "$RUNNER_TEMP/base.ref"
+      - name: pull the published distfile mirror (never upstream)
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" mirror pull --require
+          --ref ghcr.io/go-zpkg/seed0-sources:lb-${{ env.LB_COMMIT }}
+          --lb-dir live-bootstrap --mirror-dir "$RUNNER_TEMP/mirror"
+          --ref-out "$RUNNER_TEMP/mirror.ref"
+      - name: copy distfiles
+        working-directory: live-bootstrap
+        run: ./download-distfiles.sh "file://$RUNNER_TEMP/mirror"
+      - name: pass3, offline, from the mirror
+        working-directory: live-bootstrap
+        env:
+          CORES: ${{ inputs.cores }}
+        run: >
+          ./rootfs.py --bwrap --external-sources --cores "$CORES"
+          --internal-ci pass3 --mirror "file://$RUNNER_TEMP/mirror"
+      - name: write the provenance predicate
+        env:
+          CORES: ${{ inputs.cores }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: >
+          "$RUNNER_TEMP/seedtool" provenance
+          --lb-dir live-bootstrap --lb-commit ${{ env.LB_COMMIT }}
+          --submodule-status "$RUNNER_TEMP/submodules.txt"
+          --mirror-dir "$RUNNER_TEMP/mirror"
+          --mirror-ref-file "$RUNNER_TEMP/mirror.ref"
+          --base-ref-file "$RUNNER_TEMP/base.ref"
+          --pass pass3 --cores "$CORES"
+          --run-url "$RUN_URL"
+          --workflow-ref "$WORKFLOW_REF"
+          --runner-image "ubuntu-24.04 ${ImageVersion}"
+          --out "$RUNNER_TEMP/predicate.json"
+      - name: publish the pass3 rootfs
+        id: publish
+        env:
+          SIGNING_KEY: ${{ secrets.ZPKG_SIGNING_KEY }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" publish
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-pass3
+          --dir live-bootstrap/target
+          --predicate "$RUNNER_TEMP/predicate.json"
+          --digest-out "$GITHUB_OUTPUT"
