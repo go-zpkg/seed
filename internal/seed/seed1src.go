@@ -522,6 +522,13 @@ func FetchKey(k KeyPin, c *http.Client) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
+// Seams: tests make the library calls fail or answer what no input can make
+// them answer, to hold the guards around them.
+var (
+	serializeEntity = func(e *openpgp.Entity, w io.Writer) error { return e.Serialize(w) }
+	readKeyRing     = openpgp.ReadKeyRing
+)
+
 // armorEntity writes e's public key, armored, to out. It takes a writer so a
 // test can make every write fail in turn.
 func armorEntity(out io.Writer, e *openpgp.Entity) error {
@@ -529,7 +536,7 @@ func armorEntity(out io.Writer, e *openpgp.Entity) error {
 	if err != nil {
 		return err
 	}
-	if err := e.Serialize(w); err != nil {
+	if err := serializeEntity(e, w); err != nil {
 		return err
 	}
 	return w.Close()
@@ -561,15 +568,13 @@ func findEntity(b []byte, fpr string) (*openpgp.Entity, error) {
 		}
 		defer group.Reset()
 		groups++
+		// A group whose primary key cannot be read is not the wanted one.
 		pkt, err := packet.Read(bytes.NewReader(group.Bytes()))
-		if err != nil {
-			return nil, nil // a group whose primary key cannot be read is not the wanted one
-		}
 		pk, ok := pkt.(*packet.PublicKey)
-		if !ok || hex.EncodeToString(pk.Fingerprint) != fpr {
+		if err != nil || !ok || hex.EncodeToString(pk.Fingerprint) != fpr {
 			return nil, nil
 		}
-		l, err := openpgp.ReadKeyRing(bytes.NewReader(group.Bytes()))
+		l, err := readKeyRing(bytes.NewReader(group.Bytes()))
 		if err != nil {
 			return nil, fmt.Errorf("key %s: %w", fpr, err)
 		}

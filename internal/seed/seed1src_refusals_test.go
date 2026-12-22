@@ -3,6 +3,7 @@ package seed
 import (
 	"bufio"
 	"bytes"
+	"encoding/base64"
 	"errors"
 	"io"
 	"net/http"
@@ -82,8 +83,8 @@ func TestLoadKeysErrors(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(d, "x.asc"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadKeys(d); err == nil {
-		t.Fatal("an unreadable key file was skipped")
+	if _, err := LoadKeys(d); err == nil || !strings.Contains(err.Error(), "directory") {
+		t.Fatalf("an unreadable key file must be a read error: %v", err)
 	}
 	d = t.TempDir()
 	if err := os.WriteFile(filepath.Join(d, "y.asc"), []byte("not a key"), 0o644); err != nil {
@@ -129,7 +130,7 @@ func TestVerifySigErrorOrigins(t *testing.T) {
 	if err := verify(arm); err == nil || strings.Contains(err.Error(), "signature packet") {
 		t.Fatalf("a corrupt armor body must be reported as such: %v", err)
 	}
-	if err := verify([]byte("garbage")); err == nil || !strings.Contains(err.Error(), "signature packet") {
+	if err := verify([]byte("garbage")); err == nil || !strings.Contains(err.Error(), "signature packet") || strings.Contains(err.Error(), "not a signature packet") {
 		t.Fatalf("garbage: %v", err)
 	}
 	var pk bytes.Buffer
@@ -421,11 +422,45 @@ func TestFindEntity(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), "no key") {
 		t.Fatalf("bad armor: %v", err)
 	}
+	// The armor body is read to the end before any packet is parsed: its own
+	// error must come back, not whatever the truncated bytes parse to.
 	bad := append([]byte(nil), arm.Bytes()...)
-	i := bytes.Index(bad, []byte("\n\n")) + 2
-	bad[i+8] = '!'
-	if _, err := findEntity(bad, fprOf(e)); err == nil || strings.Contains(err.Error(), "no key") {
+	bad[bytes.Index(bad, []byte("\n\n"))+10] = '!'
+	var ce base64.CorruptInputError
+	if _, err := findEntity(bad, fprOf(e)); !errors.As(err, &ce) {
 		t.Fatalf("corrupt armor body: %v", err)
+	}
+}
+
+func TestSeams(t *testing.T) {
+	e, other := newEntity(t, "k"), newEntity(t, "o")
+	boom := errors.New("boom")
+	srv := serveKeys(t, map[string][]byte{"/a": serialized(t, e)})
+	pin := KeyPin{Fpr: fprOf(e), URLA: srv.URL + "/a", URLB: srv.URL + "/a"}
+
+	old := serializeEntity
+	t.Cleanup(func() { serializeEntity = old })
+	serializeEntity = func(*openpgp.Entity, io.Writer) error { return boom }
+	if err := armorEntity(io.Discard, e); !errors.Is(err, boom) {
+		t.Fatalf("armorEntity: %v", err)
+	}
+	if _, err := FetchKey(pin, srv.Client()); !errors.Is(err, boom) {
+		t.Fatalf("FetchKey: %v", err)
+	}
+	serializeEntity = old
+
+	oldRing := readKeyRing
+	t.Cleanup(func() { readKeyRing = oldRing })
+	for name, l := range map[string]openpgp.EntityList{
+		"none": nil,
+		"two":  {e, other},
+	} {
+		readKeyRing = func(io.Reader) (openpgp.EntityList, error) { return l, nil }
+		_, err := findEntity(serialized(t, e), fprOf(e))
+		wantErr(t, err, "entities in its packet group")
+		if err != nil && !strings.Contains(err.Error(), "key "+fprOf(e)) {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 
