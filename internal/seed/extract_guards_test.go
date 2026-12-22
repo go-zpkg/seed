@@ -215,15 +215,118 @@ func TestPredicateBaseImage(t *testing.T) {
 		"long":        "ghcr.io/go-zpkg/seed0@sha256:" + strings.Repeat("a", 65),
 		"not hex":     "ghcr.io/go-zpkg/seed0@sha256:" + strings.Repeat("g", 64),
 		"empty after": "ghcr.io/go-zpkg/seed0@sha256:",
+		"no repo":     "@sha256:" + strings.Repeat("a", 64),
 	} {
 		in.BaseRef = bad
 		if _, err := Predicate(in); err == nil || !strings.Contains(err.Error(), "<repo>@sha256:<64 hex>") {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	// pass1 needs none, and takes one when given.
+	// pass1 needs none, and refuses one.
 	in = goodInputs()
 	if _, err := Predicate(in); err != nil {
 		t.Errorf("pass1 without a base: %v", err)
+	}
+	in.BaseRef = good
+	if _, err := Predicate(in); err == nil || !strings.Contains(err.Error(), "pass1 starts from the bootstrap seed") {
+		t.Errorf("pass1 with a base: %v", err)
+	}
+}
+
+func TestListTarBoundsWhatTheDigestHasNotCheckedYet(t *testing.T) {
+	f := func(n string) tar.Header { return tar.Header{Name: n, Typeflag: tar.TypeReg, Mode: 0o644} }
+	ln := func(n, to string) tar.Header {
+		return tar.Header{Name: n, Typeflag: tar.TypeSymlink, Linkname: to, Mode: 0o777}
+	}
+	saveE, saveT, saveN := maxTreeEntry, maxTreeTotal, maxListName
+	t.Cleanup(func() { maxTreeEntry, maxTreeTotal, maxListName = saveE, saveT, saveN })
+	maxTreeEntry, maxTreeTotal, maxListName = 3, 6, 4
+
+	// Exactly at each bound is accepted.
+	if l, err := ListTar(bytes.NewReader(rawTar(t, []tar.Header{f("abcd"), f("wxyz")}, "abc"))); err != nil || l.Count != 2 {
+		t.Errorf("at the bounds: %v %v", l, err)
+	}
+	if l, err := ListTar(bytes.NewReader(rawTar(t, []tar.Header{ln("a", "abcd")}, ""))); err != nil || l.Count != 1 {
+		t.Errorf("link at the bound: %v %v", l, err)
+	}
+	cases := []struct {
+		name string
+		tar  []byte
+		want string
+	}{
+		{"entry", rawTar(t, []tar.Header{f("a")}, "abcd"), "entry limit"},
+		{"total", rawTar(t, []tar.Header{f("a"), f("b"), f("c")}, "abc"), "in total"},
+		{"name", rawTar(t, []tar.Header{f("abcde")}, "x"), "longer than 4 bytes"},
+		{"link", rawTar(t, []tar.Header{ln("a", "abcde")}, ""), "longer than 4 bytes"},
+	}
+	for _, c := range cases {
+		if l, err := ListTar(bytes.NewReader(c.tar)); err == nil || l != nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v %v", c.name, l, err)
+		}
+	}
+}
+
+func TestDiscardRemovesAReadOnlyTree(t *testing.T) {
+	for _, created := range []bool{true, false} {
+		root := filepath.Join(t.TempDir(), "r")
+		if err := os.MkdirAll(filepath.Join(root, "d", "e"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "d", "e", "f"), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range []string{filepath.Join(root, "d", "e"), filepath.Join(root, "d")} {
+			if err := os.Chmod(p, 0o500); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := discard(root, created); err != nil {
+			t.Fatalf("created=%v: %v", created, err)
+		}
+		ents, err := os.ReadDir(root)
+		if created && err == nil {
+			t.Errorf("created: %s still exists", root)
+		}
+		if !created && (err != nil || len(ents) != 0) {
+			t.Errorf("not created: want an empty directory, got %v %v", ents, err)
+		}
+	}
+}
+
+func TestDiscardReportsWhatItCannotRemove(t *testing.T) {
+	save := removeAllFn
+	t.Cleanup(func() { removeAllFn = save })
+	removeAllFn = func(string) error { return errBoom }
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "f"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, created := range []bool{true, false} {
+		if err := discard(root, created); !errors.Is(err, errBoom) {
+			t.Errorf("created=%v: %v", created, err)
+		}
+	}
+	if err := discard(filepath.Join(root, "absent"), false); err == nil {
+		t.Error("a directory that cannot be read is an error")
+	}
+}
+
+func TestPullImageReportsAFailedCleanup(t *testing.T) {
+	host := regHost(t, nil)
+	kp, key := testKey(t)
+	ref := host + "/go-zpkg/seed0:lb-junk"
+	good := rawTar(t, []tar.Header{{Name: "a", Typeflag: tar.TypeReg, Mode: 0o644}}, "A")
+	file := filepath.Join(t.TempDir(), "layer.tar")
+	if err := os.WriteFile(file, append(good, bytes.Repeat([]byte{'z'}, 4096)...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	publishTar(t, ref, file, key)
+	saveT, saveR := maxTrailer, removeAllFn
+	t.Cleanup(func() { maxTrailer, removeAllFn = saveT, saveR })
+	maxTrailer = 64
+	removeAllFn = func(string) error { return errBoom }
+	_, err := PullImage(ref, kp.PublicKeyString(), "", filepath.Join(t.TempDir(), "out"), nil)
+	if !errors.Is(err, ErrTrailer) || !errors.Is(err, errBoom) {
+		t.Errorf("want both the refusal and the failed cleanup: %v", err)
 	}
 }

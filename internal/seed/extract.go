@@ -91,11 +91,7 @@ func PullImage(ref, pin, expect, dir string, opts []remote.Option) (PulledMirror
 		err = p.Drain()
 	}
 	if err != nil {
-		if created {
-			os.RemoveAll(dir)
-		} else {
-			clearDir(dir)
-		}
+		err = errors.Join(err, discard(dir, created))
 		return PulledMirror{}, fmt.Errorf("%s@%s: %w", p.Repo, p.Digest, err)
 	}
 	return PulledMirror{Repo: p.Repo, Digest: p.Digest}, nil

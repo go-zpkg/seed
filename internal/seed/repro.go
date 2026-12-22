@@ -33,6 +33,10 @@ type Listing struct {
 	Count   int
 }
 
+// maxListName bounds a path or link target in a listing (PATH_MAX on Linux);
+// a variable so a test can lower it.
+var maxListName = 4096
+
 // ListTar reads a tar to its end and describes every entry. A duplicate path,
 // an entry type other than dir, file or symlink, and more than maxPullFiles
 // entries are refused: a listing is a verdict input, not a best effort.
@@ -41,6 +45,7 @@ func ListTar(r io.Reader) (*Listing, error) {
 	tee := io.TeeReader(r, h)
 	tr := tar.NewReader(tee)
 	out := &Listing{Entries: map[string]TarEntry{}}
+	var total int64
 	for {
 		hd, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -53,6 +58,17 @@ func ListTar(r io.Reader) (*Listing, error) {
 			return nil, fmt.Errorf("tar: more than %d entries", maxTreeFiles)
 		}
 		out.Count++
+		// The stream is not yet known to match its digest: bound what it can make
+		// this process hash, hold or wait for. A sparse entry's Size is its real size.
+		if len(hd.Name) > maxListName || len(hd.Linkname) > maxListName {
+			return nil, fmt.Errorf("tar: an entry name or link target is longer than %d bytes", maxListName)
+		}
+		if hd.Size > maxTreeEntry {
+			return nil, fmt.Errorf("tar %s: %d bytes exceeds the %d byte entry limit", hd.Name, hd.Size, maxTreeEntry)
+		}
+		if total += hd.Size; total > maxTreeTotal {
+			return nil, fmt.Errorf("tar: more than %d bytes in total", maxTreeTotal)
+		}
 		e := TarEntry{
 			Path: strings.TrimSuffix(hd.Name, "/"),
 			Size: 0, UID: hd.Uid, GID: hd.Gid,

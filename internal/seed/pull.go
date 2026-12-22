@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -90,11 +91,7 @@ func PullMirror(ref, pin, dir string, opts []remote.Option) (PulledMirror, error
 		err = drainLayer(l.rc)
 	}
 	if err != nil {
-		if created {
-			os.RemoveAll(dir)
-		} else {
-			clearDir(dir)
-		}
+		err = errors.Join(err, discard(dir, created))
 		return PulledMirror{}, fmt.Errorf("%s@%s: %w", repo, dg, err)
 	}
 	return PulledMirror{Repo: repo.Name(), Digest: dg.String()}, nil
@@ -204,12 +201,39 @@ func openLayer(tag name.Tag, pub []byte, expect string, opts []remote.Option) (*
 	return &openedLayer{repo: repo, dg: dg, rc: rc}, nil
 }
 
-// clearDir removes the entries of dir, leaving dir itself.
-func clearDir(dir string) {
-	ents, _ := os.ReadDir(dir)
-	for _, e := range ents {
-		os.RemoveAll(filepath.Join(dir, e.Name()))
+// removeAllFn is os.RemoveAll; a variable so a test can make the cleanup fail.
+var removeAllFn = os.RemoveAll
+
+// discard removes what a failed pull wrote into dir: dir itself when the pull
+// created it, else only its entries. A tampered stream can leave a directory
+// that is not writable (mode 0500) with files inside, which RemoveAll cannot
+// delete, so every directory below dir is made writable first. A failure to
+// remove is returned, never dropped: unverified bytes must not stay unannounced.
+func discard(dir string, created bool) error {
+	var errs []error
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			// Best effort: a directory that cannot be opened is reported by the removal below.
+			_ = os.Chmod(p, 0o700)
+		}
+		return nil
+	})
+	if created {
+		if err := removeAllFn(dir); err != nil {
+			errs = append(errs, err)
+		}
+		return errors.Join(errs...)
 	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range ents {
+		if err := removeAllFn(filepath.Join(dir, e.Name())); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // verifySignature reads the cosign-style signature of the image dg of repo and

@@ -78,7 +78,9 @@ pass1 was measured to reproduce the published `seed0` layer file for file on a
 second machine (live-bootstrap 390b0f26, 4 cores; diffID
 `sha256:4dbb5186c1e7b3874bc714a47d1a647624f0b81dd4e9b2ca35a3b963c8ea6abf`).
 Archiving normalises the mode: the group-write bit is cleared on every entry
-(so umask 002 and 022 give the same layer) and symlinks are 0777.
+(so umask 002 and 022 give the same layer) and symlinks are 0777. The same
+clearing applies to what the next pass starts from: a 1777 directory such as
+`/tmp` is published as 1757, and pass2 and pass3 see that mode.
 
 ```sh
 # pass2 and pass3 start from the previous image: pull it, signature verified,

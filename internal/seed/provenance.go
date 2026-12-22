@@ -187,9 +187,12 @@ func Predicate(in Inputs) (map[string]any, error) {
 	}
 	deps = append(deps, mir)
 	if in.BaseRef != "" {
+		if in.Pass == "pass1" {
+			return nil, errors.New("pass1 starts from the bootstrap seed, not from a published image: a base image reference is refused")
+		}
 		i := strings.LastIndex(in.BaseRef, "@sha256:")
 		hexd := ""
-		if i >= 0 {
+		if i > 0 { // a repository must precede the digest
 			hexd = in.BaseRef[i+len("@sha256:"):]
 		}
 		if len(hexd) != 64 || !isHexString(hexd) {
