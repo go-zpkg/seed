@@ -20,7 +20,11 @@ live-bootstrap is pinned at `390b0f2633f1fbcf0da8120fae580df6ab81e178`
 
 hex0 seed, stage0-posix (M2-Planet, mescc-tools), mes-0.28, tcc-0.9.26,
 tcc-0.9.27, gcc-4.0.4 + binutils-2.30, gcc-4.7.4 + binutils-2.41, gcc-10.5.0,
-gcc-15.2.0, with musl-1.1.24 then musl-1.2.5. The target triple is
+gcc-15.2.0, with musl-1.1.24 then musl-1.2.5. The manifest's
+`INTERNAL_CI==pass1` break (line 131) comes after gcc-4.0.4 + musl-1.2.5:
+**pass1 does not reach gcc-4.7.4**, which is built in pass2; pass3 builds
+gcc-10.5.0 and gcc-15.2.0 and ends after libarchive-3.5.2 (measured on 4
+cores: pass1 31 min, pass2 3 h 21 with guile alone 4468 s, pass3 1 h 56). The target triple is
 i686-unknown-linux-musl; there is no glibc. `rootfs.py` supports x86 only.
 
 What packages needs (glibc, linux-headers, binutils, gcc, llvm, go) is not
@@ -55,7 +59,12 @@ target of the x86 seed.
 
 live-bootstrap's own `bwrap.yml` splits the run into pass1/pass2/pass3 jobs on
 ubuntu-24.04 with `--cores 4`, with an AppArmor workaround for bwrap. We keep
-the split; the checkpoint goes to ghcr (one layer per pass, by digest).
+the split; the checkpoint goes to ghcr (one layer per pass, by digest). Tags:
+`seed0:lb-<commit>` is pass1, `seed0:lb-<commit>-pass2` and
+`seed0:lb-<commit>-pass3` the next ones; each pass pulls the previous image by
+the digest the previous job published, verifies its signature, and records it
+as the `base-image` dependency of its provenance. The final seed0 is the
+`-pass3` tag.
 Not yet measured: free disk on hosted runners, `ubuntu-24.04-arm` for public
 repositories. M1 measures both.
 
