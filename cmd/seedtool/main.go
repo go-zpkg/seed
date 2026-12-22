@@ -39,7 +39,7 @@ func rootCmd(getenv func(string) string, pin string) *cobra.Command {
 		SilenceErrors: false,
 	}
 	root.AddCommand(mirrorCmd(getenv, pin), provenanceCmd(), publishCmd(getenv, pin), checkKeyCmd(getenv, pin),
-		imageCmd(getenv, pin), verifyReproCmd(getenv, pin), treeCmd())
+		imageCmd(getenv, pin), verifyReproCmd(getenv, pin), treeCmd(), sources1Cmd(getenv, pin))
 	return root
 }
 

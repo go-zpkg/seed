@@ -31,6 +31,22 @@ verifies its signature.
 | `ghcr.io/go-zpkg/seed0:lb-<commit>` | live-bootstrap `pass1` rootfs: stops at gcc-4.0.4 + musl-1.2.5 (gcc-4.7.4 is built in pass2) |
 | `ghcr.io/go-zpkg/seed0:lb-<commit>-pass2` | `pass2` rootfs, from the pass1 image by digest (through guile) |
 | `ghcr.io/go-zpkg/seed0:lb-<commit>-pass3` | `pass3` rootfs, from the pass2 image by digest: gcc-15.2.0 and musl-1.2.5 (the final seed0) |
+| `ghcr.io/go-zpkg/seed1-sources:<tag>` | M3: glibc-2.41 and linux-6.12.x tarballs, the upstream `.sig` of every tarball seed1 builds from (including the mirror-held gcc, binutils, gmp, mpfr, mpc), the signers' keys and the pin list (`PINS`) |
+
+### seed1-sources (M3)
+
+`seed1/sources.txt` pins each upstream tarball by sha256 and each signer by
+primary fingerprint; each signer key is fetched from two independent hosts
+(`seedtool sources1 keys`) and committed in `seed1/keys`. `seedtool sources1
+fetch` downloads, bounds the size, checks the sha256 and the OpenPGP detached
+signature (a kernel `.tar.sign` signs the uncompressed tar, so it is checked on
+the decompressed stream, with a decompression bound). A signature made by a key
+that has since expired is accepted when it is cryptographically valid and the
+signer is the pinned fingerprint; a revoked key, a signature with its own
+lifetime and any unpinned signer are refused. Builds never fetch: they run
+`sources1 pull`, which verifies the signed image and re-verifies every file.
+The workflow is `.github/workflows/seed1.yml` (manual, `main` only, `seed-publish`
+environment); a change to the pin list needs a new `SEED1_SOURCES_TAG`.
 
 The mirror of a given live-bootstrap commit is published **once** and its tag
 is immutable: the workflow runs `seedtool mirror pull`, which takes

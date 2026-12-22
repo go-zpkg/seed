@@ -1,0 +1,85 @@
+name: seed1
+
+# seed1: the native x86_64-linux-gnu toolchain (glibc, gcc, binutils, userland)
+# built from the seed0 pass3 image. This file grows one job per milestone step:
+#
+#   seed1-sources  ghcr.io/go-zpkg/seed1-sources:<tag>
+#                  upstream tarballs seed0's mirror does not hold (glibc, linux),
+#                  each checked against its upstream OpenPGP signature under a
+#                  key pinned by fingerprint; the mirror-held gcc, binutils, gmp,
+#                  mpfr and mpc tarballs are re-checked against theirs.
+#
+# Manual only: a publish is a decision, not a side effect of a push.
+# No build job reaches the network: they pull this artifact and seed0 by digest.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: seed1-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # The seed0 distfile mirror the mirror-held tarballs come from.
+  LB_COMMIT: 390b0f2633f1fbcf0da8120fae580df6ab81e178
+  # Bumped, in the same PR, with any change to seed1/sources.txt: tags are
+  # immutable, so a changed pin list needs a new tag.
+  SEED1_SOURCES_TAG: s1
+
+jobs:
+  seed1-sources:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: seed-publish
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+      id-token: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/lb-setup
+        with:
+          lb-commit: ${{ env.LB_COMMIT }}
+          signing-key: ${{ secrets.ZPKG_SIGNING_KEY }}
+          oci-password: ${{ secrets.GITHUB_TOKEN }}
+      - name: pull the seed0 distfile mirror (required)
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" mirror pull --require
+          --ref ghcr.io/go-zpkg/seed0-sources:lb-${{ env.LB_COMMIT }}
+          --lb-dir live-bootstrap --mirror-dir "$RUNNER_TEMP/mirror"
+          --ref-out "$RUNNER_TEMP/mirror.ref"
+      - name: pull the published seed1-sources, if there is one
+        id: pull
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" sources1 pull
+          --ref ghcr.io/go-zpkg/seed1-sources:${{ env.SEED1_SOURCES_TAG }}
+          --dir "$RUNNER_TEMP/sources1" --mirror-dir "$RUNNER_TEMP/mirror"
+          --status-out "$GITHUB_OUTPUT"
+      - name: fetch and verify the upstream tarballs (first run of this tag only)
+        if: steps.pull.outputs.sources == 'absent'
+        run: >
+          "$RUNNER_TEMP/seedtool" sources1 fetch
+          --dir "$RUNNER_TEMP/sources1" --mirror-dir "$RUNNER_TEMP/mirror"
+      - name: publish seed1-sources (first run of this tag only)
+        if: steps.pull.outputs.sources == 'absent'
+        env:
+          SIGNING_KEY: ${{ secrets.ZPKG_SIGNING_KEY }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" publish
+          --ref ghcr.io/go-zpkg/seed1-sources:${{ env.SEED1_SOURCES_TAG }}
+          --dir "$RUNNER_TEMP/sources1" --no-overwrite
+          --digest-out "$GITHUB_STEP_SUMMARY"

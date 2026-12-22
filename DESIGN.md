@@ -83,6 +83,19 @@ repositories. M1 measures both.
    go-pkgx reference.
 7. M7 (optional): native stage0-posix aarch64 to M2-Planet.
 
+### M3 plan (owner decisions, 2026-12-22)
+
+PR 1 is `seed1-sources`: a signed OCI artifact of the upstream tarballs seed0
+does not hold (glibc-2.41, linux-6.12 LTS) plus the upstream signature of every
+tarball seed1 builds from, checked against signer keys pinned by fingerprint
+and fetched from two hosts. Later PRs: a `cross` job (linux UAPI headers,
+binutils 2.41 cross, gcc 15.2.0 pass1, glibc 2.41 with `--enable-kernel=5.4`),
+a `seed1` job (libstdc++, gcc pass2, userland, then the native perl, Python,
+bison, gettext, texinfo under bwrap) and an independent `seed1-repro` job
+compared with `seedtool verify-repro`. seed1 is merged-usr, prefix /usr, loader
+`/lib64/ld-linux-x86-64.so.2`, native x86_64 only. make-4.2.1 and findutils-4.2.33
+are tried against glibc 2.41 first and upgraded only if they fail.
+
 ## Not verified by the design review
 
 Guix comparison, Mes aarch64/TinyCC status, hex0 seed size, build times.

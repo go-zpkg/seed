@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("-----BEGIN PGP SIGNATURE-----\n\n\xc2\x04\x00")
