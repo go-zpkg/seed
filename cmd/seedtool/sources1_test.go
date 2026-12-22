@@ -265,8 +265,12 @@ func TestSources1Pull(t *testing.T) {
 		bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusBadGateway) }))
 		defer bad.Close()
 		status := filepath.Join(t.TempDir(), "out")
-		if _, err := pull(t, strings.TrimPrefix(bad.URL, "http://")+"/o/r:t", "--dir", filepath.Join(t.TempDir(), "s"), "--status-out", status); err == nil {
+		_, err := pull(t, strings.TrimPrefix(bad.URL, "http://")+"/o/r:t", "--dir", filepath.Join(t.TempDir(), "s"), "--status-out", status)
+		if err == nil {
 			t.Fatal("accepted")
+		}
+		if strings.Contains(err.Error(), "refused") {
+			t.Fatalf("the registry failure was reported as a verification refusal: %v", err)
 		}
 		if _, err := os.Stat(status); err == nil {
 			t.Error("a status was reported")
@@ -277,6 +281,21 @@ func TestSources1Pull(t *testing.T) {
 		_, err := runPinned(t, noEnv, kp.PublicKeyString(), "sources1", "pull", "--pins", filepath.Join(t.TempDir(), "none"), "--keys", f.keys, "--ref", host+"/o/good:t", "--dir", filepath.Join(t.TempDir(), "s"))
 		if !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("%v", err)
+		}
+	})
+	t.Run("unreadable keys fail before any request", func(t *testing.T) {
+		bad := t.TempDir()
+		put(t, filepath.Join(bad, "x.asc"), "not a key")
+		dir := filepath.Join(t.TempDir(), "s")
+		_, err := runPinned(t, noEnv, kp.PublicKeyString(), "sources1", "pull", "--pins", f.pins, "--keys", bad, "--mirror-dir", f.mirror, "--ref", host+"/o/good:t", "--dir", dir)
+		if err == nil {
+			t.Fatal("accepted")
+		}
+		if strings.Contains(err.Error(), "refused") {
+			t.Fatalf("a key-loading failure was reported as a verification refusal: %v", err)
+		}
+		if _, serr := os.Stat(dir); serr == nil {
+			t.Error("the artifact was pulled despite unreadable keys")
 		}
 	})
 	t.Run("ref file not writable", func(t *testing.T) {
