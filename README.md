@@ -7,10 +7,14 @@ The design is in [DESIGN.md](DESIGN.md); the tracking issue is go-zpkg/seed#1.
 
 ## Status
 
-Milestone M1 (this repository's first change): the mirror tool, the provenance
-tool and the `seed` workflow exist. **No package has been published yet.** The
-publish run needs the signing secret (see below) and is dispatched by hand.
-Unmeasured until the first run: pass1 duration and disk use on a hosted runner.
+Milestone M2: the `seed` workflow chains `pass1`, `pass2` and `pass3` as
+live-bootstrap's own `bwrap.yml` does. Each pass is its own job, starts from the
+previous pass's published image (pulled by digest, signature verified) and
+publishes its own signed image with provenance. The workflow is dispatched by
+hand and publishes only from `main`, in the `seed-publish` environment.
+Measured on 4 pinned cores (not on a hosted runner): pass1 31 min, pass2 3 h 21,
+pass3 1 h 56. If a pass ever exceeds its job timeout it is split (pass2 at
+guile, pass3 at gcc-15.2.0) rather than given a longer cap.
 
 ## What is published (once the workflow has run)
 
