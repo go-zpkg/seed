@@ -1,0 +1,605 @@
+package seed
+
+// The seed1-sources artifact: the upstream tarballs seed1 is built from that
+// live-bootstrap's distfile mirror does not hold (glibc, the Linux kernel, and
+// any tarball upgraded for glibc), each verified against its upstream OpenPGP
+// signature, plus the detached signatures of the mirror-held tarballs
+// (gcc, binutils, gmp, mpfr, mpc), checked here against the mirror's bytes.
+//
+// seed1/sources.txt is the pin list (grammar in ParsePins); seed1/keys holds
+// the signers' public keys, written by `seedtool sources1 keys` from two
+// independent hosts.
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/ProtonMail/go-crypto/openpgp"
+	"github.com/ProtonMail/go-crypto/openpgp/armor"
+	pgperrors "github.com/ProtonMail/go-crypto/openpgp/errors"
+	"github.com/ProtonMail/go-crypto/openpgp/packet"
+	"github.com/ulikunitz/xz"
+)
+
+// Bounds: the largest real input is the Linux tarball (about 150 MB xz, 1.5 GB
+// unpacked); a signature or a key is a few kilobytes.
+const (
+	maxSrcBytes  = 512 << 20
+	maxSigBytes  = 64 << 10
+	maxKeyBytes  = 16 << 20
+	maxUnxzBytes = 4 << 30
+	pinsName     = "PINS"
+	maxPinsBytes = 1 << 20
+)
+
+// KeyPin names a signer by the full fingerprint of its primary key and two
+// independent hosts that publish it.
+type KeyPin struct {
+	Fpr  string
+	URLA string
+	URLB string
+}
+
+// SrcPin is one upstream tarball. Signer is the primary fingerprint that must
+// have signed it. Exactly one of Store (the tarball goes into the artifact) and
+// Mirror (it is already in seed0-sources under Name; only its signature is
+// stored) holds. Unxz means the signature covers the decompressed stream
+// (kernel.org signs the tar, not the .xz).
+type SrcPin struct {
+	Name, SHA256, Signer string
+	Store, Mirror, Unxz  bool
+	URL, SigURL          string
+}
+
+// SigName is the file name the signature is stored under.
+func (s SrcPin) SigName() string { return s.Name + ".sig" }
+
+// Pins is a parsed seed1/sources.txt; Raw is its exact bytes.
+type Pins struct {
+	Keys []KeyPin
+	Srcs []SrcPin
+	Raw  []byte
+}
+
+func validFpr(s string) error {
+	if len(s) != 40 {
+		return fmt.Errorf("fingerprint %q is not 40 hex digits", s)
+	}
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return fmt.Errorf("fingerprint %q is not lower-case hex", s)
+		}
+	}
+	return nil
+}
+
+func validHTTPS(s string) error {
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+		return fmt.Errorf("url %q is not a plain https URL", s)
+	}
+	return nil
+}
+
+// ParsePins parses the pin list:
+//
+//	key <fpr> <urlA> <urlB>
+//	src <name> <sha256> <fpr> <flags> <url> <sig-url>
+//
+// flags is a comma list of store|mirror, unxz, or "-". '#' starts a comment.
+func ParsePins(r io.Reader) (*Pins, error) {
+	raw, err := io.ReadAll(io.LimitReader(r, maxPinsBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxPinsBytes {
+		return nil, errors.New("pin list too large")
+	}
+	p := &Pins{Raw: raw}
+	sc := bufio.NewScanner(bytes.NewReader(raw))
+	sc.Buffer(make([]byte, 0, 4096), maxLine+2)
+	keys := map[string]bool{}
+	names := map[string]bool{}
+	for n := 1; sc.Scan(); n++ {
+		line := sc.Text()
+		if i := strings.IndexByte(line, '#'); i >= 0 {
+			line = line[:i]
+		}
+		f := strings.Fields(line)
+		if len(f) == 0 {
+			continue
+		}
+		fail := func(e error) error { return fmt.Errorf("line %d: %w", n, e) }
+		switch f[0] {
+		case "key":
+			if len(f) != 4 {
+				return nil, fail(fmt.Errorf("key line wants 4 fields, has %d", len(f)))
+			}
+			k := KeyPin{f[1], f[2], f[3]}
+			if err := errors.Join(validFpr(k.Fpr), validHTTPS(k.URLA), validHTTPS(k.URLB)); err != nil {
+				return nil, fail(err)
+			}
+			if k.URLA == k.URLB || hostOf(k.URLA) == hostOf(k.URLB) {
+				return nil, fail(errors.New("the two key URLs must be on two different hosts"))
+			}
+			if keys[k.Fpr] {
+				return nil, fail(fmt.Errorf("key %s twice", k.Fpr))
+			}
+			keys[k.Fpr] = true
+			p.Keys = append(p.Keys, k)
+		case "src":
+			if len(f) != 7 {
+				return nil, fail(fmt.Errorf("src line wants 7 fields, has %d", len(f)))
+			}
+			s := SrcPin{Name: f[1], SHA256: f[2], Signer: f[3], URL: f[5], SigURL: f[6]}
+			if f[4] != "-" {
+				for _, fl := range strings.Split(f[4], ",") {
+					switch fl {
+					case "store":
+						s.Store = true
+					case "mirror":
+						s.Mirror = true
+					case "unxz":
+						s.Unxz = true
+					default:
+						return nil, fail(fmt.Errorf("unknown flag %q", fl))
+					}
+				}
+			}
+			if s.Store == s.Mirror {
+				return nil, fail(errors.New("exactly one of store and mirror"))
+			}
+			if err := errors.Join(validName(s.Name), validChecksum(s.SHA256), validFpr(s.Signer), validHTTPS(s.URL), validHTTPS(s.SigURL)); err != nil {
+				return nil, fail(err)
+			}
+			if s.Name == pinsName || strings.HasSuffix(s.Name, ".sig") {
+				return nil, fail(fmt.Errorf("name %q is reserved", s.Name))
+			}
+			if names[s.Name] {
+				return nil, fail(fmt.Errorf("source %s twice", s.Name))
+			}
+			names[s.Name] = true
+			p.Srcs = append(p.Srcs, s)
+		default:
+			return nil, fail(fmt.Errorf("unknown line type %q", f[0]))
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	for _, s := range p.Srcs {
+		if !keys[s.Signer] {
+			return nil, fmt.Errorf("source %s: signer %s has no key line", s.Name, s.Signer)
+		}
+	}
+	return p, nil
+}
+
+func hostOf(s string) string {
+	u, err := url.Parse(s)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
+}
+
+// LoadKeys reads every *.asc under dir into one keyring.
+func LoadKeys(dir string) (openpgp.EntityList, error) {
+	files, err := filepath.Glob(filepath.Join(dir, "*.asc"))
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(files)
+	var all openpgp.EntityList
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return nil, err
+		}
+		l, err := openpgp.ReadArmoredKeyRing(bytes.NewReader(b))
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", f, err)
+		}
+		all = append(all, l...)
+	}
+	return all, nil
+}
+
+// legacyRing selects signing keys like EntityList, except that a key whose
+// self-signature carries no key-flags subpacket (mpfr's 2000-era DSA key) is
+// taken as usable for signing, as gpg does for such keys.
+type legacyRing struct{ openpgp.EntityList }
+
+func (r legacyRing) KeysByIdUsage(id uint64, usage byte) []openpgp.Key {
+	var out []openpgp.Key
+	for _, k := range r.KeysById(id) {
+		if k.SelfSignature == nil {
+			continue
+		}
+		if !k.SelfSignature.FlagsValid || k.SelfSignature.FlagSign {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// VerifySig checks that sig is a valid detached OpenPGP signature of data by
+// the key whose primary fingerprint is fpr. Key and binding expiry are not
+// judged (see below); revocation is.
+func VerifySig(keys openpgp.EntityList, fpr string, data io.Reader, sig []byte) error {
+	if bytes.HasPrefix(bytes.TrimSpace(sig), []byte("-----BEGIN PGP")) {
+		blk, err := armor.Decode(bytes.NewReader(sig))
+		if err != nil {
+			return fmt.Errorf("armored signature: %w", err)
+		}
+		if sig, err = io.ReadAll(io.LimitReader(blk.Body, maxSigBytes)); err != nil {
+			return err
+		}
+	}
+	pkt, err := packet.Read(bytes.NewReader(sig))
+	if err != nil {
+		return fmt.Errorf("signature packet: %w", err)
+	}
+	s, ok := pkt.(*packet.Signature)
+	if !ok {
+		return fmt.Errorf("not a signature packet (%T)", pkt)
+	}
+	if s.SigLifetimeSecs != nil && *s.SigLifetimeSecs != 0 {
+		return errors.New("signature carries its own expiry")
+	}
+	signer, err := openpgp.CheckDetachedSignature(legacyRing{keys}, data, bytes.NewReader(sig), nil)
+	// go-crypto reports key and binding-signature expiry only AFTER the
+	// cryptographic check succeeded (read.go checkMessageSignatureDetails: the
+	// caller "may choose to ignore" these two). A release is signed once and
+	// its key may have expired (the GNU keyring's mpc key did in 2015) or been
+	// refreshed since; revocation and every other error stay fatal.
+	if signer != nil && (errors.Is(err, pgperrors.ErrKeyExpired) || errors.Is(err, pgperrors.ErrSignatureExpired)) {
+		err = nil
+	}
+	if err != nil {
+		issuer := "unknown"
+		if s.IssuerKeyId != nil {
+			issuer = fmt.Sprintf("%016X", *s.IssuerKeyId)
+		}
+		return fmt.Errorf("signature (issuer %s): %w", issuer, err)
+	}
+	if got := hex.EncodeToString(signer.PrimaryKey.Fingerprint); got != fpr {
+		return fmt.Errorf("signed by %s, pinned %s", got, fpr)
+	}
+	return nil
+}
+
+// srcReader opens the bytes the signature covers: the file itself, or its
+// xz-decompressed stream, bounded against a decompression bomb.
+func (s SrcPin) reader(f io.Reader) (io.Reader, error) {
+	if !s.Unxz {
+		return f, nil
+	}
+	x, err := xz.NewReader(f)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", s.Name, err)
+	}
+	return &strictLimit{r: x, n: maxUnxzBytes, what: s.Name}, nil
+}
+
+// strictLimit fails (not EOF) when the stream outgrows n: a truncated stream
+// would verify as a different, shorter file.
+type strictLimit struct {
+	r    io.Reader
+	n    int64
+	what string
+}
+
+func (l *strictLimit) Read(p []byte) (int, error) {
+	n, err := l.r.Read(p)
+	l.n -= int64(n)
+	if l.n < 0 {
+		return 0, fmt.Errorf("%s: decompressed stream larger than %d bytes", l.what, int64(maxUnxzBytes))
+	}
+	return n, err
+}
+
+// checkFile hashes path against the pin and checks sig over it.
+func checkFile(s SrcPin, path string, sig []byte, keys openpgp.EntityList) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return err
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); got != s.SHA256 {
+		return fmt.Errorf("%s: sha256 %s, pinned %s", s.Name, got, s.SHA256)
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	data, err := s.reader(f)
+	if err != nil {
+		return err
+	}
+	if err := VerifySig(keys, s.Signer, data, sig); err != nil {
+		return fmt.Errorf("%s: %w", s.Name, err)
+	}
+	return nil
+}
+
+func httpGet(c *http.Client, u string, max int64, w io.Writer) error {
+	resp, err := c.Get(u)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("GET %s: %s", u, resp.Status)
+	}
+	n, err := io.Copy(w, io.LimitReader(resp.Body, max+1))
+	if err != nil {
+		return fmt.Errorf("GET %s: %w", u, err)
+	}
+	if n > max {
+		return fmt.Errorf("GET %s: larger than %d bytes", u, max)
+	}
+	return nil
+}
+
+// NewClient is the HTTP client of the fetch steps: https only (a redirect to
+// http is refused) and a deadline per request.
+func NewClient() *http.Client {
+	return &http.Client{
+		Timeout: 30 * time.Minute,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if req.URL.Scheme != "https" {
+				return fmt.Errorf("redirect to %s refused", req.URL.Scheme)
+			}
+			if len(via) >= 5 {
+				return errors.New("too many redirects")
+			}
+			return nil
+		},
+	}
+}
+
+// FetchSources downloads every tarball to be stored and every signature into
+// out (absent or empty), verifying each against its pinned sha256 and signer.
+// Mirror-held tarballs are read from mirrorDir and not copied. On error out
+// may hold partial files: the caller discards it.
+func FetchSources(p *Pins, keys openpgp.EntityList, out, mirrorDir string, c *http.Client) error {
+	if err := checkEmptyDir(out); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		return err
+	}
+	for _, s := range p.Srcs {
+		var sigb bytes.Buffer
+		if err := httpGet(c, s.SigURL, maxSigBytes, &sigb); err != nil {
+			return err
+		}
+		path := filepath.Join(mirrorDir, s.Name)
+		if s.Store {
+			tmp, err := os.CreateTemp(out, ".part-*")
+			if err != nil {
+				return err
+			}
+			path = tmp.Name()
+			err = httpGet(c, s.URL, maxSrcBytes, tmp)
+			if cerr := tmp.Close(); err == nil {
+				err = cerr
+			}
+			if err != nil {
+				os.Remove(path)
+				return err
+			}
+		} else if mirrorDir == "" {
+			return fmt.Errorf("%s is mirror-held: --mirror-dir is required", s.Name)
+		}
+		if err := checkFile(s, path, sigb.Bytes(), keys); err != nil {
+			if s.Store {
+				os.Remove(path)
+			}
+			return err
+		}
+		if s.Store {
+			if err := os.Rename(path, filepath.Join(out, s.Name)); err != nil {
+				return err
+			}
+		}
+		if err := os.WriteFile(filepath.Join(out, s.SigName()), sigb.Bytes(), 0o644); err != nil {
+			return err
+		}
+	}
+	return os.WriteFile(filepath.Join(out, pinsName), p.Raw, 0o644)
+}
+
+// VerifySources re-checks a directory FetchSources (or a pull) produced: the
+// exact set of files, PINS byte-identical to the repository's pin list, every
+// sha256 and signature.
+func VerifySources(p *Pins, keys openpgp.EntityList, dir, mirrorDir string) error {
+	want := map[string]bool{pinsName: true}
+	for _, s := range p.Srcs {
+		want[s.SigName()] = true
+		if s.Store {
+			want[s.Name] = true
+		}
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range ents {
+		if !want[e.Name()] || !e.Type().IsRegular() {
+			return fmt.Errorf("unexpected entry %q in %s", e.Name(), dir)
+		}
+		delete(want, e.Name())
+	}
+	if len(want) > 0 {
+		var miss []string
+		for n := range want {
+			miss = append(miss, n)
+		}
+		sort.Strings(miss)
+		return fmt.Errorf("missing from %s: %s", dir, strings.Join(miss, ", "))
+	}
+	got, err := os.ReadFile(filepath.Join(dir, pinsName))
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(got, p.Raw) {
+		return errors.New("PINS in the artifact differ from seed1/sources.txt: bump the artifact tag with the pins")
+	}
+	for _, s := range p.Srcs {
+		sig, err := os.ReadFile(filepath.Join(dir, s.SigName()))
+		if err != nil {
+			return err
+		}
+		path := filepath.Join(dir, s.Name)
+		if s.Mirror {
+			if mirrorDir == "" {
+				return fmt.Errorf("%s is mirror-held: --mirror-dir is required", s.Name)
+			}
+			path = filepath.Join(mirrorDir, s.Name)
+		}
+		if err := checkFile(s, path, sig, keys); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// FetchKey gets the key with primary fingerprint k.Fpr from both hosts and
+// returns it armored. The primary key and every signing subkey the first host
+// lists must also be listed by the second: two hosts that disagree on which
+// keys sign are not an answer.
+func FetchKey(k KeyPin, c *http.Client) ([]byte, error) {
+	var ents [2]*openpgp.Entity
+	for i, u := range []string{k.URLA, k.URLB} {
+		var b bytes.Buffer
+		if err := httpGet(c, u, maxKeyBytes, &b); err != nil {
+			return nil, err
+		}
+		e, err := findEntity(b.Bytes(), k.Fpr)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", u, err)
+		}
+		ents[i] = e
+	}
+	have := map[string]bool{}
+	for _, sk := range ents[1].Subkeys {
+		have[hex.EncodeToString(sk.PublicKey.Fingerprint)] = true
+	}
+	for _, sk := range ents[0].Subkeys {
+		if sk.Sig != nil && sk.Sig.FlagsValid && sk.Sig.FlagSign && !have[hex.EncodeToString(sk.PublicKey.Fingerprint)] {
+			return nil, fmt.Errorf("signing subkey %x of %s is listed by %s and not by %s", sk.PublicKey.Fingerprint, k.Fpr, k.URLA, k.URLB)
+		}
+	}
+	var out bytes.Buffer
+	w, err := armor.Encode(&out, openpgp.PublicKeyType, nil)
+	if err != nil {
+		return nil, err
+	}
+	if err := ents[0].Serialize(w); err != nil {
+		return nil, err
+	}
+	if err := w.Close(); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+// findEntity reads a binary or armored keyring and returns the entity whose
+// primary fingerprint is fpr.
+//
+// The GNU keyring is one file of every maintainer's key, some of them
+// malformed: the file is split into one packet group per primary key first,
+// and only the wanted group has to parse.
+func findEntity(b []byte, fpr string) (*openpgp.Entity, error) {
+	// kernel.org's key files carry a plain-text listing before the armor.
+	if i := bytes.Index(b, []byte("-----BEGIN PGP PUBLIC KEY BLOCK-----")); i >= 0 {
+		blk, err := armor.Decode(bytes.NewReader(b[i:]))
+		if err != nil {
+			return nil, err
+		}
+		if b, err = io.ReadAll(io.LimitReader(blk.Body, maxKeyBytes)); err != nil {
+			return nil, err
+		}
+	}
+	r := packet.NewOpaqueReader(bytes.NewReader(b))
+	var group bytes.Buffer
+	groups := 0
+	flush := func() (*openpgp.Entity, error) {
+		if group.Len() == 0 {
+			return nil, nil
+		}
+		defer group.Reset()
+		groups++
+		pkt, err := packet.Read(bytes.NewReader(group.Bytes()))
+		if err != nil {
+			return nil, nil // a group whose primary key cannot be read is not the wanted one
+		}
+		pk, ok := pkt.(*packet.PublicKey)
+		if !ok || hex.EncodeToString(pk.Fingerprint) != fpr {
+			return nil, nil
+		}
+		l, err := openpgp.ReadKeyRing(bytes.NewReader(group.Bytes()))
+		if err != nil {
+			return nil, fmt.Errorf("key %s: %w", fpr, err)
+		}
+		if len(l) != 1 {
+			return nil, fmt.Errorf("key %s: %d entities in its packet group", fpr, len(l))
+		}
+		return l[0], nil
+	}
+	for {
+		op, err := r.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if op.Tag == 6 { // public key: a new primary key starts a group
+			if e, err := flush(); e != nil || err != nil {
+				return e, err
+			}
+		}
+		if err := op.Serialize(&group); err != nil {
+			return nil, err
+		}
+	}
+	if e, err := flush(); e != nil || err != nil {
+		return e, err
+	}
+	return nil, fmt.Errorf("no key %s among %d", fpr, groups)
+}
+
+// WriteKeys fetches every pinned key and writes <fpr>.asc into dir.
+func WriteKeys(p *Pins, dir string, c *http.Client) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	for _, k := range p.Keys {
+		b, err := FetchKey(k, c)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dir, k.Fpr+".asc"), b, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
