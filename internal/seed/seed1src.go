@@ -516,17 +516,23 @@ func FetchKey(k KeyPin, c *http.Client) ([]byte, error) {
 		}
 	}
 	var out bytes.Buffer
-	w, err := armor.Encode(&out, openpgp.PublicKeyType, nil)
-	if err != nil {
-		return nil, err
-	}
-	if err := ents[0].Serialize(w); err != nil {
-		return nil, err
-	}
-	if err := w.Close(); err != nil {
+	if err := armorEntity(&out, ents[0]); err != nil {
 		return nil, err
 	}
 	return out.Bytes(), nil
+}
+
+// armorEntity writes e's public key, armored, to out. It takes a writer so a
+// test can make every write fail in turn.
+func armorEntity(out io.Writer, e *openpgp.Entity) error {
+	w, err := armor.Encode(out, openpgp.PublicKeyType, nil)
+	if err != nil {
+		return err
+	}
+	if err := e.Serialize(w); err != nil {
+		return err
+	}
+	return w.Close()
 }
 
 // findEntity reads a binary or armored keyring and returns the entity whose
@@ -585,9 +591,7 @@ func findEntity(b []byte, fpr string) (*openpgp.Entity, error) {
 				return e, err
 			}
 		}
-		if err := op.Serialize(&group); err != nil {
-			return nil, err
-		}
+		_ = op.Serialize(&group) // a bytes.Buffer write never fails
 	}
 	if e, err := flush(); e != nil || err != nil {
 		return e, err
