@@ -88,6 +88,9 @@ binutils() {
 }
 
 gcc1() {
+	# x86_64 libraries go in lib, not lib64 (LFS 5.3): the target libraries that
+	# stage 2 installs with this compiler's multi-os-directory land in /usr/lib.
+	sed -e '/m64=/s/lib64/lib/' -i.orig "$SRC/gcc-15.2.0/gcc/config/i386/t-linux64"
 	mkdir -p "$BLD/gcc"
 	cd "$BLD/gcc"
 	"$SRC/gcc-15.2.0/configure" --target="$TGT" --prefix="$TOOLS" \

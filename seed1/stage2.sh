@@ -184,9 +184,11 @@ sanity() {
 	echo 'int main(void){return 0;}' >dummy.c
 	"$TGT-gcc" -xc dummy.c -o dummy
 	"$ROOT/usr/lib/ld-linux-x86-64.so.2" --library-path "$ROOT/usr/lib" ./dummy
-	# The new compiler, run by the new loader, must itself build a C++ program.
+	# libstdc++.so needs libgcc_s, which the stage-1 g++ (built --disable-shared,
+	# so it links the static libgcc) does not add by itself.
 	printf '#include <iostream>\nint main(){std::cout<<"ok\\n";}\n' >d.cc
-	"$TGT-g++" d.cc -o d.cc.out
+	"$TGT-g++" d.cc -o d.cc.out -L"$ROOT/usr/lib" -lgcc_s
+	test ! -e "$ROOT/usr/lib64/libgcc_s.so.1"
 	"$ROOT/usr/lib/ld-linux-x86-64.so.2" --library-path "$ROOT/usr/lib" ./d.cc.out | grep -x ok
 	test -x "$ROOT/usr/bin/gcc" && test -L "$ROOT/lib64"
 	rm -f dummy dummy.c d.cc d.cc.out
