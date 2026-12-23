@@ -530,27 +530,30 @@ func FetchKey(k KeyPin, c *http.Client) ([]byte, error) {
 
 // sameKeyState refuses two copies of one key that differ in what decides which
 // signatures to trust: the set of signing subkeys, and the revocations of the
-// primary key, of each identity and of each subkey. Copy A is what gets written,
-// so a revocation only host B knows would be silently dropped; neither host is
-// believed over the other.
+// primary key and of each subkey. Identities may differ (see below). Copy A is
+// what gets written, so a key or subkey revocation only host B knows would be
+// silently dropped; neither host is believed over the other.
 func sameKeyState(a, b *openpgp.Entity) error {
 	if len(a.Revocations) != len(b.Revocations) {
 		return fmt.Errorf("primary key has %d revocation(s) on one host, %d on the other", len(a.Revocations), len(b.Revocations))
 	}
+	// Hosts do not list the same identities, nor the same identity revocations:
+	// keys.openpgp.org drops the identities whose address is not verified (and
+	// revoked ones), and an older keyring (gnu-keyring.gpg) may predate the
+	// revocation of an obsolete address. An identity's revocation does not make
+	// the key unusable (only the primary and subkey revocations, compared here,
+	// do), so the sets and their revocations may differ. What go-crypto needs is
+	// one valid identity, so the hosts must share at least one that neither has
+	// revoked: then both copies are accepted through the same identity.
+	live := false
 	for name, ia := range a.Identities {
-		if ib, ok := b.Identities[name]; ok && len(ia.Revocations) != len(ib.Revocations) {
-			return fmt.Errorf("identity %q: %d vs %d revocation(s)", name, len(ia.Revocations), len(ib.Revocations))
+		if ib, ok := b.Identities[name]; ok && len(ia.Revocations) == 0 && len(ib.Revocations) == 0 {
+			live = true
+			break
 		}
 	}
-	// An identity only one host lists is a difference too: it may be the one
-	// that is revoked, and go-crypto judges the key by its identities.
-	if len(a.Identities) != len(b.Identities) {
-		return errors.New("the hosts list different identities")
-	}
-	for name := range a.Identities {
-		if _, ok := b.Identities[name]; !ok {
-			return fmt.Errorf("identity %q is listed by one host only", name)
-		}
+	if !live {
+		return errors.New("the hosts share no identity that neither has revoked")
 	}
 	type sub struct{ revs int }
 	signing := func(e *openpgp.Entity) map[string]sub {

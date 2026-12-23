@@ -78,7 +78,9 @@ file, findutils 4.10.0, gawk, grep, gzip, make, patch, sed, tar), then binutils
 `usr/lib`, never `lib64`). The result is published as
 `ghcr.io/go-zpkg/seed0:lb-<commit>-stage2`. coreutils 9.4 and findutils 4.10.0
 are pinned in `seed1/sources.txt` (the mirror's versions do not build against
-glibc 2.41), so `SEED1_SOURCES_TAG` is `s2`.
+glibc 2.41), so `SEED1_SOURCES_TAG` is `s3`. `s3` also moves the second host of
+the glibc signer's key (35b17df5) from keyserver.ubuntu.com, whose copy predates
+the extension of its expiry to 2028-11-14, to keys.gentoo.org.
 
 ### native (M3)
 

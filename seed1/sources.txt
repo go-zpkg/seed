@@ -14,11 +14,14 @@
 # Each signer's key is fetched from two independent hosts that must return the
 # same primary fingerprint (the pin). Hosts: the GNU keyring, keys.openpgp.org,
 # keyserver.ubuntu.com (keys.openpgp.org strips unverified identities, which
-# go-crypto refuses, so it is never the only host for such a key) and
-# kernel.org's pgpkeys repository. The fetched keys are committed in seed1/keys.
+# go-crypto refuses, so it is never the only host for such a key),
+# keys.gentoo.org (the glibc signer 35b17df5 is a Gentoo developer, and
+# keyserver.ubuntu.com serves a copy of his key from before its expiry was
+# extended to 2028-11-14) and kernel.org's pgpkeys repository. The fetched keys
+# are committed in seed1/keys.
 # Key expiry is judged by the signature's cryptographic validity, not by the
 # clock: the pinned fingerprint and revocation are what bind a signer.
-key 35b17df5752577ca0c541ceb94bfdf4484ad142f https://keys.openpgp.org/vks/v1/by-fingerprint/35B17DF5752577CA0C541CEB94BFDF4484AD142F https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x35B17DF5752577CA0C541CEB94BFDF4484AD142F
+key 35b17df5752577ca0c541ceb94bfdf4484ad142f https://keys.openpgp.org/vks/v1/by-fingerprint/35B17DF5752577CA0C541CEB94BFDF4484AD142F https://keys.gentoo.org/pks/lookup?op=get&options=mr&search=0x35B17DF5752577CA0C541CEB94BFDF4484AD142F
 key 13975a70e63c361c73ae69ef6eeb81f8981c74c7 https://ftp.gnu.org/gnu/gnu-keyring.gpg https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x13975A70E63C361C73AE69EF6EEB81F8981C74C7
 key 3a24bc1e8fb409fa9f14371813fcef89dd9e3c4f https://ftp.gnu.org/gnu/gnu-keyring.gpg https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x3A24BC1E8FB409FA9F14371813FCEF89DD9E3C4F
 key 343c2ff0fbee5ec2edbef399f3599ff828c67298 https://ftp.gnu.org/gnu/gnu-keyring.gpg https://keys.openpgp.org/vks/v1/by-fingerprint/343C2FF0FBEE5EC2EDBEF399F3599FF828C67298

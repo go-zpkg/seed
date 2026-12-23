@@ -131,30 +131,63 @@ func TestSameKeyStateIdentityRevocation(t *testing.T) {
 		a.Identities[name] = &openpgp.Identity{Name: name, Revocations: []*packet.Signature{{}}}
 		b.Identities[name] = id
 	}
-	if err := sameKeyState(a, b); err == nil || !strings.Contains(err.Error(), "identity") {
-		t.Fatalf("identity revocation on one side: %v", err)
+	// The only shared identity is revoked on one side: nothing live is shared.
+	for _, p := range [][2]*openpgp.Entity{{a, b}, {b, a}} {
+		if err := sameKeyState(p[0], p[1]); err == nil || !strings.Contains(err.Error(), "share no identity") {
+			t.Fatalf("only identity revoked on one side: %v", err)
+		}
+	}
+	// An obsolete address revoked on one host only (a stale keyring predates the
+	// revocation) does not make the key unusable while another identity is shared.
+	for _, e := range []*openpgp.Entity{a, b} {
+		e.Identities["other"] = &openpgp.Identity{Name: "other"}
+	}
+	for _, p := range [][2]*openpgp.Entity{{a, b}, {b, a}} {
+		if err := sameKeyState(p[0], p[1]); err != nil {
+			t.Fatalf("one identity revoked on one host, another shared live: %v", err)
+		}
 	}
 }
 
-// An identity only one host lists (revoked there) must not slip past the
-// comparison, in either host order.
+// Two hosts that share no identity (or none that is unrevoked on both) are not
+// two copies of one key's state, in either host order.
 func TestSameKeyStateIdentitySets(t *testing.T) {
 	a, b := newEntity(t, "x"), newEntity(t, "y")
 	for _, p := range [][2]*openpgp.Entity{{a, b}, {b, a}} {
-		if err := sameKeyState(p[0], p[1]); err == nil || !strings.Contains(err.Error(), "one host only") {
-			t.Fatalf("identity on one host only: %v", err)
+		if err := sameKeyState(p[0], p[1]); err == nil || !strings.Contains(err.Error(), "share no identity") {
+			t.Fatalf("no common identity: %v", err)
 		}
 	}
-	// Same names on the shared part, one extra identity on one side.
+}
+
+// keys.openpgp.org drops identities (unverified, revoked) that other hosts keep:
+// sets that differ but share a live identity are one key state, in either order,
+// whichever side holds the extra identity.
+func TestSameKeyStateExtraIdentityTolerated(t *testing.T) {
+	a := newEntity(t, "x")
 	c := newEntity(t, "x")
 	c.Identities = map[string]*openpgp.Identity{}
 	for n, id := range a.Identities {
 		c.Identities[n] = id
 	}
 	c.Identities["extra"] = &openpgp.Identity{Name: "extra"}
+	c.Identities["gone"] = &openpgp.Identity{Name: "gone", Revocations: []*packet.Signature{{}}}
 	for _, p := range [][2]*openpgp.Entity{{a, c}, {c, a}} {
-		if err := sameKeyState(p[0], p[1]); err == nil || !strings.Contains(err.Error(), "identit") {
-			t.Fatalf("extra identity: %v", err)
+		if err := sameKeyState(p[0], p[1]); err != nil {
+			t.Fatalf("extra identities on one host: %v", err)
+		}
+	}
+	// The only shared identity revoked on both sides: nothing live is shared.
+	for _, e := range []*openpgp.Entity{a, c} {
+		for _, id := range e.Identities {
+			if id.Name != "extra" && id.Name != "gone" {
+				id.Revocations = []*packet.Signature{{}}
+			}
+		}
+	}
+	for _, p := range [][2]*openpgp.Entity{{a, c}, {c, a}} {
+		if err := sameKeyState(p[0], p[1]); err == nil || !strings.Contains(err.Error(), "share no identity") {
+			t.Fatalf("shared identity revoked on both: %v", err)
 		}
 	}
 }
