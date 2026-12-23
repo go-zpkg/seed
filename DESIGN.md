@@ -171,7 +171,9 @@ Measured finding (offload VM, 32 cores, JOBS=24):
   (crt1.o...) its gcc links FROM SEED1's glibc; in seed3 the same objects come
   from seed2's glibc and the path is `/rebuild/src/glibc-2.41/csu`, which moves
   the debug strings. I did not check that all 393 entries have only that cause.
-- seed3 == seed4: IDENTICAL, 16734 entries, same layer diffID
+- seed3 == seed4: IDENTICAL, 16734 entries (the count of the local GNU-tar
+  comparison, which adds the `.` entry; `seedtool` counts 16733 for seed2,
+  16721 for seed1), same layer diffID
   (`sha256:16222b4e1c9a763dd86d8625872b0252d948b52032c2e580614526fa0860e745`
   on the VM). So the fixed point is reached at seed3, as in a GCC bootstrap
   where stage2 == stage3 and stage1 is excluded. The brief said seed2 ==

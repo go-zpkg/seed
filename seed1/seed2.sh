@@ -1,9 +1,9 @@
 #!/usr/bin/bash
 # seed `rebuild` (DESIGN.md, M4): rebuilds the whole of seed1, toolchain and
 # userland, NATIVELY, from the same pinned sources, into a fresh tree. The same
-# script produces seed2 (run inside seed1) and seed3 (run inside seed2); seed2
-# and seed3 bit-identical is the fixed point: the toolchain no longer depends on
-# the one that built it. It runs as root inside bwrap with the previous seed as
+# script produces seed2 (inside seed1), seed3 (inside seed2) and seed4 (inside
+# seed3); seed3 and seed4 bit-identical is the fixed point (seed2 still links
+# seed1's libc objects, so it differs from seed3 in debug info paths). It runs as root inside bwrap with the previous seed as
 # `/`, no network, and reads only:
 #
 #   /in/mirror   the seed0-sources distfile mirror
@@ -11,10 +11,10 @@
 #
 # Everything is installed with DESTDIR=$O into an empty tree, so a file that the
 # rebuild does not produce is absent from the result (nothing is inherited from
-# the previous seed). The build and install paths are the same in every stage, so
-# nothing in the result depends on the stage. The layer is $O: the runner
+# the previous seed). The layer is $O: the runner
 # publishes `root/out` as the image root. Sources and build trees are removed at
-# the end.
+# the end. The build paths are the same in every stage; what differs between
+# seed2 and seed3 is only what seed1's libc objects bring in.
 #
 # The recipes are those of cross.sh, stage2.sh and native.sh with the cross
 # machinery removed (host = build = target). That duplication is deliberate: the
