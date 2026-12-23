@@ -17,6 +17,10 @@ name: seed1
 #                  the cross image plus libstdc++, the base userland (bash,
 #                  coreutils, make, ...) cross-built into /seed1/sysroot, and the
 #                  native binutils and gcc 15.2.0 pass 2, by seed1/stage2.sh.
+#   native         ghcr.io/go-zpkg/seed0:lb-<commit>-seed1
+#                  the seed1 root: the stage2 sysroot alone (merged-usr, glibc
+#                  2.41, gcc 15.2.0) plus native perl, Python 3.11.1, bison,
+#                  gettext and texinfo, by seed1/native.sh, with no pass3 userland.
 #
 # Manual only: a publish is a decision, not a side effect of a push.
 # No build job reaches the network: they pull this artifact and seed0 by digest.
@@ -308,5 +312,100 @@ jobs:
           "$RUNNER_TEMP/seedtool" publish
           --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-stage2
           --dir "$RUNNER_TEMP/root"
+          --predicate "$RUNNER_TEMP/predicate.json"
+          --digest-out "$GITHUB_OUTPUT"
+
+  native:
+    needs: stage2
+    runs-on: ubuntu-24.04
+    # Measured on a 32-core host (offload) at JOBS=16: 9 min (perl 97 s, python
+    # 65 s); allow 90 on the 4-core runner.
+    timeout-minutes: 90
+    environment: seed-publish
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+      id-token: none
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/lb-setup
+        with:
+          lb-commit: ${{ env.LB_COMMIT }}
+          signing-key: ${{ secrets.ZPKG_SIGNING_KEY }}
+          oci-password: ${{ secrets.GITHUB_TOKEN }}
+      - name: pull the stage2 image, by the digest the stage2 job published
+        env:
+          STAGE2_DIGEST: ${{ needs.stage2.outputs.digest }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          test -n "$STAGE2_DIGEST" &&
+          "$RUNNER_TEMP/seedtool" image pull
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-stage2
+          --expect-digest "$STAGE2_DIGEST"
+          --dir "$RUNNER_TEMP/root"
+          --ref-out "$RUNNER_TEMP/base.ref"
+      - name: pull the published distfile mirror (never upstream)
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" mirror pull --require
+          --ref ghcr.io/go-zpkg/seed0-sources:lb-${{ env.LB_COMMIT }}
+          --lb-dir live-bootstrap --mirror-dir "$RUNNER_TEMP/mirror"
+          --ref-out "$RUNNER_TEMP/mirror.ref"
+      - name: mount points in the sysroot
+        run: >
+          mkdir -p "$RUNNER_TEMP/root/seed1/sysroot/in/mirror"
+          && touch "$RUNNER_TEMP/root/seed1/sysroot/in/native.sh"
+      - name: perl, Python, bison, gettext and texinfo, native, offline, under bwrap
+        # The stage2 sysroot is the root: only the toolchain this build made is
+        # visible, the pass3 userland is not.
+        run: >
+          bwrap --bind "$RUNNER_TEMP/root/seed1/sysroot" /
+          --ro-bind "$RUNNER_TEMP/mirror" /in/mirror
+          --ro-bind seed1/native.sh /in/native.sh
+          --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0
+          --setenv JOBS "$(nproc)"
+          /usr/bin/bash /in/native.sh
+      - name: disk used by the build (measurement, printed in the log)
+        run: >
+          df -h "$RUNNER_TEMP" && du -sh "$RUNNER_TEMP/root/seed1/sysroot"
+      - name: leave the seed1 root only
+        run: rm -rf "$RUNNER_TEMP/root/seed1/sysroot/in"
+      - name: write the provenance predicate
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: >
+          "$RUNNER_TEMP/seedtool" provenance
+          --lb-dir live-bootstrap --lb-commit ${{ env.LB_COMMIT }}
+          --submodule-status "$RUNNER_TEMP/submodules.txt"
+          --mirror-dir "$RUNNER_TEMP/mirror"
+          --mirror-ref-file "$RUNNER_TEMP/mirror.ref"
+          --base-ref-file "$RUNNER_TEMP/base.ref"
+          --sources1-ref-file "$RUNNER_TEMP/root/seed1/sources.ref"
+          --pass seed1 --cores "$(nproc)"
+          --command "bwrap --bind <stage2 /seed1/sysroot> / --ro-bind <mirror> /in/mirror --ro-bind seed1/native.sh /in/native.sh --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0 --setenv JOBS $(nproc) /usr/bin/bash /in/native.sh"
+          --workflow-commit "${{ github.sha }}"
+          --run-url "$RUN_URL"
+          --workflow-ref "$WORKFLOW_REF"
+          --runner-image "ubuntu-24.04 ${ImageVersion}"
+          --out "$RUNNER_TEMP/predicate.json"
+      - name: publish the seed1 image (the sysroot is the root of the image)
+        id: publish
+        env:
+          SIGNING_KEY: ${{ secrets.ZPKG_SIGNING_KEY }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" publish
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed1
+          --dir "$RUNNER_TEMP/root/seed1/sysroot"
           --predicate "$RUNNER_TEMP/predicate.json"
           --digest-out "$GITHUB_OUTPUT"

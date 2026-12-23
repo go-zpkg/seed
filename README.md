@@ -80,6 +80,23 @@ file, findutils 4.10.0, gawk, grep, gzip, make, patch, sed, tar), then binutils
 are pinned in `seed1/sources.txt` (the mirror's versions do not build against
 glibc 2.41), so `SEED1_SOURCES_TAG` is `s2`.
 
+### native (M3)
+
+The `native` job pulls the stage2 image by digest and runs `seed1/native.sh`
+under bwrap with the stage2 sysroot (`/seed1/sysroot`) as `/`: only the
+toolchain this repository built is visible, none of the pass3 userland. It
+builds, with gcc 15.2.0 against glibc 2.41, bzip2 1.0.8, xz 5.6.4, zlib 1.3.1,
+perl 5.42.0, Python 3.11.1, bison 3.8.2, gettext 0.26 (msgfmt, msgmerge,
+xgettext only, no NLS) and texinfo 7.2, all from the mirror, then checks that
+each runs. The sysroot, a merged-usr x86_64 root with
+`/lib64/ld-linux-x86-64.so.2`, is published as
+`ghcr.io/go-zpkg/seed0:lb-<commit>-seed1`. perl's Configure pins the build host
+identity (user, host, domain, uname); what is left of `Config.pm` that may vary
+by runner is what the repro job measures. Python is built without
+the optional modules that need libraries seed1 does not have yet (`_ssl`,
+`_hashlib`, `readline`, `_curses`, `_dbm`, `_gdbm`, `_uuid`, `_crypt`, `_tkinter`);
+zlib, bz2 and lzma are in.
+
 The live-bootstrap tree is published the same way, for the same reason: a
 `git clone --recursive` reaches git.savannah.nongnu.org (the `mescc-tools`
 submodule) and GitHub at run time, and a build whose inputs depend on those
