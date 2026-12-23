@@ -91,7 +91,8 @@ xgettext only, no NLS) and texinfo 7.2, all from the mirror, then checks that
 each runs. The sysroot, a merged-usr x86_64 root with
 `/lib64/ld-linux-x86-64.so.2`, is published as
 `ghcr.io/go-zpkg/seed0:lb-<commit>-seed1`. perl's Configure pins the build host
-identity, so `Config.pm` does not depend on the runner. Python is built without
+identity (user, host, domain, uname); what is left of `Config.pm` that may vary
+by runner is what the repro job measures. Python is built without
 the optional modules that need libraries seed1 does not have yet (`_ssl`,
 `_hashlib`, `readline`, `_curses`, `_dbm`, `_gdbm`, `_uuid`, `_crypt`, `_tkinter`);
 zlib, bz2 and lzma are in.

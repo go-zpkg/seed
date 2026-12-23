@@ -389,6 +389,7 @@ jobs:
           --mirror-dir "$RUNNER_TEMP/mirror"
           --mirror-ref-file "$RUNNER_TEMP/mirror.ref"
           --base-ref-file "$RUNNER_TEMP/base.ref"
+          --sources1-ref-file "$RUNNER_TEMP/root/seed1/sources.ref"
           --pass seed1 --cores "$(nproc)"
           --command "bwrap --bind <stage2 /seed1/sysroot> / --ro-bind <mirror> /in/mirror --ro-bind seed1/native.sh /in/native.sh --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0 --setenv JOBS $(nproc) /usr/bin/bash /in/native.sh"
           --workflow-commit "${{ github.sha }}"

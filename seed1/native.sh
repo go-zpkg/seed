@@ -57,7 +57,9 @@ prepare() {
 bzip2_() {
 	unpack bzip2-1.0.8.tar.gz
 	cd "$SRC/bzip2-1.0.8"
-	make -j"$JOBS" CC="$CC"
+	# gcc is --enable-default-pie, but be explicit: the static libbz2.a is linked
+	# into Python's _bz2.so, so it must be position independent.
+	make -j"$JOBS" CC="$CC -fPIC"
 	make PREFIX=/usr install
 }
 
@@ -82,7 +84,8 @@ perl_() {
 	unpack perl-5.42.0.tar.xz
 	cd "$SRC/perl-5.42.0"
 	# The identity of the build host (uname, host and domain names, the user) is
-	# written into Config.pm; fixing it keeps the image the same on every runner.
+	# written into Config.pm; fixing it removes most of that dependence. Whether
+	# the rest (osvers, cf_time) varies is what the seed1-repro job measures.
 	sh Configure -des -Dprefix=/usr -Dvendorprefix=/usr -Duseshrplib \
 		-Dcc=gcc -Dcf_by=seed -Dcf_email=seed@localhost -Dperladmin=root \
 		-Dmyhostname=localhost -Dmydomain=.local -Dmyuname=x86_64-seed-linux-gnu \
@@ -127,7 +130,7 @@ sanity() {
 	gcc t.c -o t
 	./t
 	perl -e 'print "perl ok\n"' | grep -x 'perl ok'
-	python3 -c 'print("python ok")' | grep -x 'python ok'
+	python3 -c 'import zlib, bz2, lzma; print("python ok")' | grep -x 'python ok'
 	bison --version | grep -F 3.8.2
 	msgfmt --version | grep -F 0.26
 	makeinfo --version | grep -F 7.2
