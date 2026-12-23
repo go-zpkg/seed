@@ -158,7 +158,8 @@ binutils2() {
 }
 
 gcc2() {
-	unpack gcc-$GCCV.tar.xz 2>/dev/null || true
+	# libstdcxx unpacked the same tree; do not unpack over it, and let tar errors show.
+	[ -d "$SRC/gcc-$GCCV" ] || unpack gcc-$GCCV.tar.xz
 	unpack gmp-6.2.1.tar.xz
 	unpack mpfr-4.1.0.tar.xz
 	unpack mpc-1.2.1.tar.gz
@@ -194,6 +195,11 @@ sanity() {
 	"$ROOT/usr/lib/ld-linux-x86-64.so.2" --library-path "$ROOT/usr/lib" ./d.cc.out | grep -x ok
 	test -x "$ROOT/usr/bin/gcc" && test -L "$ROOT/lib64"
 	rm -f dummy dummy.c d.cc d.cc.out
+	# The pass-1 libstdc++ headers installed under $ROOT/tools (the cross g++'s
+	# include dir) are stale once gcc pass 2 has installed its own under /usr
+	# (LFS removes /tools at this point too); the native g++ must not see them.
+	test -d "$ROOT/usr/include/c++/$GCCV"
+	rm -rf "$ROOT/tools"
 }
 
 step prepare prepare
