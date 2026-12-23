@@ -130,6 +130,13 @@ Python 65 s, bison 31 s, xz 14 s); 2.2 GB. The stage2 `/seed1/tools` (the cross
 toolchain) stays out of that image because only the sysroot is kept; the sysroot
 holds an empty `/tools` and the `x86_64-seed-linux-gnu` directory from the cross build.
 
+PR 5 is `seed1-repro`: `repro-cross`, `repro-stage2` and `repro-native`, one
+independent rebuild per stage, each from the published image of the stage before
+it and each compared with its own published layer by `seedtool verify-repro`.
+Per stage, not only for the final image, so that a difference names its stage.
+The jobs hold no key and no write scope; the verdict is the job conclusion and
+the log (both diffIDs and the differing entries).
+
 ## Not verified by the design review
 
 Guix comparison, Mes aarch64/TinyCC status, hex0 seed size, build times.

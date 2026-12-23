@@ -97,6 +97,19 @@ the optional modules that need libraries seed1 does not have yet (`_ssl`,
 `_hashlib`, `readline`, `_curses`, `_dbm`, `_gdbm`, `_uuid`, `_crypt`, `_tkinter`);
 zlib, bz2 and lzma are in.
 
+### seed1-repro (M3)
+
+Three jobs, `repro-cross`, `repro-stage2` and `repro-native`, run after
+`native`, side by side, each on a fresh runner with `packages: read` and no
+signing key. Each starts from the PUBLISHED image of the stage before it (the
+pass3 digest given to the dispatch, the cross digest, the stage2 digest), runs
+the same script offline under bwrap, prepares the tree as the publishing job
+does, and runs `seedtool verify-repro` against the published tag of its own
+stage: the published layer is pulled (signature verified), both directories are
+listed the same way, and the job fails unless the two diffIDs are identical,
+printing every difference otherwise. A difference is therefore attributed to
+the stage that made it, and the log of a failing job is the list of files to fix.
+
 The live-bootstrap tree is published the same way, for the same reason: a
 `git clone --recursive` reaches git.savannah.nongnu.org (the `mescc-tools`
 submodule) and GitHub at run time, and a build whose inputs depend on those
