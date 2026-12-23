@@ -103,8 +103,9 @@ jobs:
     runs-on: ubuntu-24.04
     # Measured on the GitHub runner (4 cores), run 51212831482: the job took 27
     # min (setup and pulls 4, build 19m41s = gcc pass 1 13 min, glibc 5 min,
-    # binutils 1 min; publish 3m20s). Twice that, for a slow runner.
-    timeout-minutes: 60
+    # binutils 1 min; publish 3m20s); run 51228373359 took 45m (build 35m19s).
+    # Runner speed varies by 1.8x: allow twice the slower run.
+    timeout-minutes: 90
     environment: seed-publish
     if: github.ref == 'refs/heads/main'
     permissions:
@@ -208,8 +209,8 @@ jobs:
     needs: cross
     runs-on: ubuntu-24.04
     # Measured on a 32-core host (offload): 20 min, of which gcc pass 2 8 min.
-    # The cross job took 35 min on the 4-core runner against 11 min on that
-    # host, so allow 3x the 4-core estimate.
+    # The cross build took 19 to 35 min on the 4-core runner against 11 min on
+    # that host (1.8 to 3.2x), so about 64 min is expected here; allow 120.
     timeout-minutes: 120
     environment: seed-publish
     if: github.ref == 'refs/heads/main'

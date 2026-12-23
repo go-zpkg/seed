@@ -5,6 +5,8 @@
 # bwrap with the `cross` image as `/`, no network, and reads only:
 #
 #   /in/mirror   the seed0-sources distfile mirror (checksums from live-bootstrap)
+#   /in/s1src    the verified seed1-sources (coreutils, findutils: not in the mirror
+#                in a buildable form); the mirror is tried first
 #
 # The sysroot ($S/sysroot) is merged-usr with the x86_64 loader at
 # /lib64/ld-linux-x86-64.so.2; it is the root of the next stage. Sources and build
