@@ -126,8 +126,13 @@ sanity() {
 	"$TGT-gcc" -xc dummy.c -o dummy
 	readelf -l dummy >dummy.rl
 	grep -F '/lib64/ld-linux-x86-64.so.2' dummy.rl
+	# The new loader must be glibc 2.41 and must run the binary against the new
+	# libc: that proves the glibc we built is the one in use (the /lib64 link is
+	# made when the sysroot becomes a root, in a later job).
+	local ld=$SYSROOT/usr/lib/ld-linux-x86-64.so.2
+	"$ld" --version | grep -F 'release version 2.41'
+	"$ld" --library-path "$SYSROOT/usr/lib" ./dummy
 	rm -f dummy dummy.c dummy.rl
-	"$SYSROOT/usr/bin/ldd" --version >/dev/null 2>&1 || true
 }
 
 step unpack unpack
