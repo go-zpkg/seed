@@ -409,3 +409,222 @@ jobs:
           --dir "$RUNNER_TEMP/root/seed1/sysroot"
           --predicate "$RUNNER_TEMP/predicate.json"
           --digest-out "$GITHUB_OUTPUT"
+
+  # seed1-repro: an independent rebuild of each seed1 image, on a runner of its
+  # own, from the same published inputs, compared entry by entry with what was
+  # published (seedtool verify-repro: same layer diffID or a listed difference).
+  # Nothing is published and no signing key is available to these jobs. The
+  # three run side by side, each starting from the PUBLISHED image of the stage
+  # before it, so a difference is attributed to the stage that made it.
+  repro-cross:
+    needs: [cross, stage2, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: read
+      id-token: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/lb-setup
+        with:
+          lb-commit: ${{ env.LB_COMMIT }}
+          signing-key: ""
+          oci-password: ${{ secrets.GITHUB_TOKEN }}
+      - name: pull the pass3 image, by the digest given
+        env:
+          PASS3_DIGEST: ${{ inputs.pass3-digest }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          test -n "$PASS3_DIGEST" &&
+          "$RUNNER_TEMP/seedtool" image pull
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-pass3
+          --expect-digest "$PASS3_DIGEST"
+          --dir "$RUNNER_TEMP/root"
+      - name: pull the published distfile mirror (never upstream)
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" mirror pull --require
+          --ref ghcr.io/go-zpkg/seed0-sources:lb-${{ env.LB_COMMIT }}
+          --lb-dir live-bootstrap --mirror-dir "$RUNNER_TEMP/mirror"
+      - name: pull the verified seed1-sources
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" sources1 pull
+          --ref ghcr.io/go-zpkg/seed1-sources:${{ env.SEED1_SOURCES_TAG }}
+          --dir "$RUNNER_TEMP/sources1" --mirror-dir "$RUNNER_TEMP/mirror"
+          --ref-out "$RUNNER_TEMP/sources1.ref"
+      - name: mount points in the image root
+        run: >
+          mkdir -p "$RUNNER_TEMP/root/in/mirror" "$RUNNER_TEMP/root/in/s1src" "$RUNNER_TEMP/root/seed1"
+          && touch "$RUNNER_TEMP/root/in/cross.sh"
+      - name: cross toolchain and glibc, offline, under bwrap
+        run: >
+          bwrap --bind "$RUNNER_TEMP/root" /
+          --ro-bind "$RUNNER_TEMP/mirror" /in/mirror
+          --ro-bind "$RUNNER_TEMP/sources1" /in/s1src
+          --ro-bind seed1/cross.sh /in/cross.sh
+          --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0
+          --setenv JOBS "$(nproc)"
+          /usr/bin/bash /in/cross.sh
+      - name: leave results only, as the publishing job does
+        run: >
+          rm -rf "$RUNNER_TEMP/root/in" &&
+          cp "$RUNNER_TEMP/sources1.ref" "$RUNNER_TEMP/root/seed1/sources.ref"
+      - name: compare with the published cross image
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+          PUBLISHED: ${{ needs.cross.outputs.digest }}
+        run: >
+          test -n "$PUBLISHED" &&
+          "$RUNNER_TEMP/seedtool" verify-repro
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-cross
+          --expect-digest "$PUBLISHED"
+          --dir "$RUNNER_TEMP/root"
+
+  repro-stage2:
+    needs: [cross, stage2, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: read
+      id-token: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/lb-setup
+        with:
+          lb-commit: ${{ env.LB_COMMIT }}
+          signing-key: ""
+          oci-password: ${{ secrets.GITHUB_TOKEN }}
+      - name: pull the published cross image, by digest
+        env:
+          CROSS_DIGEST: ${{ needs.cross.outputs.digest }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          test -n "$CROSS_DIGEST" &&
+          "$RUNNER_TEMP/seedtool" image pull
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-cross
+          --expect-digest "$CROSS_DIGEST"
+          --dir "$RUNNER_TEMP/root"
+      - name: pull the published distfile mirror (never upstream)
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" mirror pull --require
+          --ref ghcr.io/go-zpkg/seed0-sources:lb-${{ env.LB_COMMIT }}
+          --lb-dir live-bootstrap --mirror-dir "$RUNNER_TEMP/mirror"
+      - name: pull the verified seed1-sources
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" sources1 pull
+          --ref ghcr.io/go-zpkg/seed1-sources:${{ env.SEED1_SOURCES_TAG }}
+          --dir "$RUNNER_TEMP/sources1" --mirror-dir "$RUNNER_TEMP/mirror"
+          --ref-out "$RUNNER_TEMP/sources1.ref"
+      - name: mount points in the image root
+        run: >
+          mkdir -p "$RUNNER_TEMP/root/in/mirror" "$RUNNER_TEMP/root/in/s1src"
+          && touch "$RUNNER_TEMP/root/in/stage2.sh"
+      - name: libstdc++, base userland, binutils and gcc pass 2, offline, under bwrap
+        run: >
+          bwrap --bind "$RUNNER_TEMP/root" /
+          --ro-bind "$RUNNER_TEMP/mirror" /in/mirror
+          --ro-bind "$RUNNER_TEMP/sources1" /in/s1src
+          --ro-bind seed1/stage2.sh /in/stage2.sh
+          --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0
+          --setenv JOBS "$(nproc)"
+          /usr/bin/bash /in/stage2.sh
+      - name: leave results only, as the publishing job does
+        run: >
+          rm -rf "$RUNNER_TEMP/root/in" &&
+          cp "$RUNNER_TEMP/sources1.ref" "$RUNNER_TEMP/root/seed1/sources.ref"
+      - name: compare with the published stage2 image
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+          PUBLISHED: ${{ needs.stage2.outputs.digest }}
+        run: >
+          test -n "$PUBLISHED" &&
+          "$RUNNER_TEMP/seedtool" verify-repro
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-stage2
+          --expect-digest "$PUBLISHED"
+          --dir "$RUNNER_TEMP/root"
+
+  repro-native:
+    needs: [cross, stage2, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: read
+      id-token: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/lb-setup
+        with:
+          lb-commit: ${{ env.LB_COMMIT }}
+          signing-key: ""
+          oci-password: ${{ secrets.GITHUB_TOKEN }}
+      - name: pull the published stage2 image, by digest
+        env:
+          STAGE2_DIGEST: ${{ needs.stage2.outputs.digest }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          test -n "$STAGE2_DIGEST" &&
+          "$RUNNER_TEMP/seedtool" image pull
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-stage2
+          --expect-digest "$STAGE2_DIGEST"
+          --dir "$RUNNER_TEMP/root"
+      - name: pull the published distfile mirror (never upstream)
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" mirror pull --require
+          --ref ghcr.io/go-zpkg/seed0-sources:lb-${{ env.LB_COMMIT }}
+          --lb-dir live-bootstrap --mirror-dir "$RUNNER_TEMP/mirror"
+      - name: mount points in the sysroot
+        run: >
+          mkdir -p "$RUNNER_TEMP/root/seed1/sysroot/in/mirror"
+          && touch "$RUNNER_TEMP/root/seed1/sysroot/in/native.sh"
+      - name: perl, Python, bison, gettext and texinfo, native, offline, under bwrap
+        run: >
+          bwrap --bind "$RUNNER_TEMP/root/seed1/sysroot" /
+          --ro-bind "$RUNNER_TEMP/mirror" /in/mirror
+          --ro-bind seed1/native.sh /in/native.sh
+          --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0
+          --setenv JOBS "$(nproc)"
+          /usr/bin/bash /in/native.sh
+      - name: leave the seed1 root only, as the publishing job does
+        run: rm -rf "$RUNNER_TEMP/root/seed1/sysroot/in"
+      - name: compare with the published seed1 image
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+          PUBLISHED: ${{ needs.native.outputs.digest }}
+        run: >
+          test -n "$PUBLISHED" &&
+          "$RUNNER_TEMP/seedtool" verify-repro
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed1
+          --expect-digest "$PUBLISHED"
+          --dir "$RUNNER_TEMP/root/seed1/sysroot"
