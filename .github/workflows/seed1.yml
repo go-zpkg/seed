@@ -45,7 +45,7 @@ env:
   LB_COMMIT: 390b0f2633f1fbcf0da8120fae580df6ab81e178
   # Bumped, in the same PR, with any change to seed1/sources.txt: tags are
   # immutable, so a changed pin list needs a new tag.
-  SEED1_SOURCES_TAG: s2
+  SEED1_SOURCES_TAG: s3
 
 jobs:
   seed1-sources:
