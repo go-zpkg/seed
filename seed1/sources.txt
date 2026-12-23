@@ -24,12 +24,23 @@ key 3a24bc1e8fb409fa9f14371813fcef89dd9e3c4f https://ftp.gnu.org/gnu/gnu-keyring
 key 343c2ff0fbee5ec2edbef399f3599ff828c67298 https://ftp.gnu.org/gnu/gnu-keyring.gpg https://keys.openpgp.org/vks/v1/by-fingerprint/343C2FF0FBEE5EC2EDBEF399F3599FF828C67298
 key 07f3dbbecc1a39605078094d980c197698c3739d https://ftp.gnu.org/gnu/gnu-keyring.gpg https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x07F3DBBECC1A39605078094D980C197698C3739D
 key ad17a21ef8aed8f1cc02dbd9f7d5c9bf765c61e3 https://ftp.gnu.org/gnu/gnu-keyring.gpg https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0xAD17A21EF8AED8F1CC02DBD9F7D5C9BF765C61E3
+key 6c37dc12121a5006bc1db804df6fd971306037d9 https://ftp.gnu.org/gnu/gnu-keyring.gpg https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x6C37DC12121A5006BC1DB804DF6FD971306037D9
+key a5189db69c1164d33002936646502ef796917195 https://ftp.gnu.org/gnu/gnu-keyring.gpg https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0xA5189DB69C1164D33002936646502EF796917195
 key 647f28654894e3bd457199be38dbbdc86092693e https://git.kernel.org/pub/scm/docs/kernel/pgpkeys.git/plain/keys/38DBBDC86092693E.asc https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x647F28654894E3BD457199BE38DBBDC86092693E
 
 # Not in the mirror: glibc (M3 floor, DESIGN.md decision 5) and the kernel
 # UAPI headers (LTS 6.12; `make headers`).
 src glibc-2.41.tar.xz a5a26b22f545d6b7d7b3dd828e11e428f24f4fac43c934fb071b6a7d0828e901 35b17df5752577ca0c541ceb94bfdf4484ad142f store https://ftp.gnu.org/gnu/glibc/glibc-2.41.tar.xz https://ftp.gnu.org/gnu/glibc/glibc-2.41.tar.xz.sig
 src linux-6.12.120.tar.xz 00cef364529fbbb19aa0b69b28292af615d60d395caff411c76c753e3292ac24 647f28654894e3bd457199be38dbbdc86092693e store,unxz https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.120.tar.xz https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.120.tar.sign
+
+# The mirror's coreutils-9.4.tar.gz is a git snapshot (no configure script, and
+# autotools are not available at this stage), so the release tarball is pinned
+# here instead (sha256 as published on ftp.gnu.org).
+src coreutils-9.4.tar.xz ea613a4cf44612326e917201bbbcdfbd301de21ffc3b59b6e5c07e040b275e52 6c37dc12121a5006bc1db804df6fd971306037d9 store https://ftp.gnu.org/gnu/coreutils/coreutils-9.4.tar.xz https://ftp.gnu.org/gnu/coreutils/coreutils-9.4.tar.xz.sig
+
+# findutils-4.2.33's bundled gnulib does not port to glibc 2.41 (freadahead.c
+# "Please port gnulib"); DESIGN.md decision: upgrade only when it fails.
+src findutils-4.10.0.tar.xz 1387e0b67ff247d2abde998f90dfbf70c1491391a59ddfecb8ae698789f0a4f5 a5189db69c1164d33002936646502ef796917195 store https://ftp.gnu.org/gnu/findutils/findutils-4.10.0.tar.xz https://ftp.gnu.org/gnu/findutils/findutils-4.10.0.tar.xz.sig
 
 # Already in seed0-sources (checksums from live-bootstrap at the pin): the
 # upstream signature is checked here too.
