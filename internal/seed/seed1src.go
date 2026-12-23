@@ -611,7 +611,8 @@ func sameKeyState(a, b *openpgp.Entity) error {
 
 // lifetime renders the key lifetime a self-signature sets, "none" for no expiry.
 func lifetime(s *packet.Signature) string {
-	if s == nil || s.KeyLifetimeSecs == nil {
+	// go-crypto reads an absent field and an explicit 0 alike: never expires.
+	if s == nil || s.KeyLifetimeSecs == nil || *s.KeyLifetimeSecs == 0 {
 		return "none"
 	}
 	return fmt.Sprintf("%ds", *s.KeyLifetimeSecs)

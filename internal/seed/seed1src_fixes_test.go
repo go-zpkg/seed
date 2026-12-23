@@ -265,13 +265,14 @@ func TestSameKeyStateLifetime(t *testing.T) {
 }
 
 func TestLifetime(t *testing.T) {
-	n := uint32(7)
+	n, zero := uint32(7), uint32(0)
 	for _, c := range []struct {
 		s    *packet.Signature
 		want string
 	}{
 		{nil, "none"},
 		{&packet.Signature{}, "none"},
+		{&packet.Signature{KeyLifetimeSecs: &zero}, "none"},
 		{&packet.Signature{KeyLifetimeSecs: &n}, "7s"},
 	} {
 		func() {
