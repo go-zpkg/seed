@@ -141,6 +141,29 @@ type Inputs struct {
 	RunURL      string
 	WorkflowRef string
 	RunnerImage string
+	// Command is what the build ran. Empty means the live-bootstrap rootfs.py
+	// command of pass1..pass3; any other pass must say its own.
+	Command string
+	// Sources1Ref is the seed1-sources image (<repo>@sha256:<hex>) a seed1 build read;
+	// WorkflowCommit is the go-zpkg/seed commit whose scripts ran. Both are required
+	// for a pass other than pass1..pass3.
+	Sources1Ref    string
+	WorkflowCommit string
+}
+
+const rootfsCommand = "rootfs.py --bwrap --external-sources --cores N --internal-ci <pass> --mirror file://<mirror>"
+
+// refDigest returns the hex digest of <repo>@sha256:<64 hex>, or an error.
+func refDigest(ref string) (string, error) {
+	i := strings.LastIndex(ref, "@sha256:")
+	hexd := ""
+	if i > 0 { // a repository must precede the digest
+		hexd = ref[i+len("@sha256:"):]
+	}
+	if len(hexd) != 64 || !isHexString(hexd) {
+		return "", fmt.Errorf("image %q is not <repo>@sha256:<64 hex>", ref)
+	}
+	return hexd, nil
 }
 
 const (
@@ -212,6 +235,44 @@ func Predicate(in Inputs) (map[string]any, error) {
 	for _, s := range in.Seeds {
 		deps = append(deps, map[string]any{"name": "seed:" + s.Name, "digest": map[string]string{"sha256": s.SHA256}})
 	}
+	command := in.Command
+	switch in.Pass {
+	case "pass1", "pass2", "pass3":
+		if command == "" {
+			command = rootfsCommand
+		}
+	default:
+		if command == "" {
+			return nil, fmt.Errorf("%s is not a live-bootstrap pass: the command it ran is required", in.Pass)
+		}
+		if !isHex40(in.WorkflowCommit) {
+			return nil, fmt.Errorf("%s: the workflow commit (40 hex) is required", in.Pass)
+		}
+		if in.Sources1Ref == "" {
+			return nil, fmt.Errorf("%s: the seed1-sources image it read is required", in.Pass)
+		}
+	}
+	if in.Sources1Ref != "" {
+		hexd, err := refDigest(in.Sources1Ref)
+		if err != nil {
+			return nil, fmt.Errorf("seed1-sources %w", err)
+		}
+		deps = append(deps, map[string]any{
+			"name":   "seed1-sources",
+			"uri":    in.Sources1Ref,
+			"digest": map[string]string{"sha256": hexd},
+		})
+	}
+	if in.WorkflowCommit != "" {
+		if !isHex40(in.WorkflowCommit) {
+			return nil, errors.New("workflow commit is not 40 hex digits")
+		}
+		deps = append(deps, map[string]any{
+			"name":   "workflow-scripts",
+			"uri":    "git+https://github.com/go-zpkg/seed",
+			"digest": map[string]string{"gitCommit": in.WorkflowCommit},
+		})
+	}
 	return map[string]any{
 		"buildDefinition": map[string]any{
 			"buildType": BuildType,
@@ -219,7 +280,7 @@ func Predicate(in Inputs) (map[string]any, error) {
 				"liveBootstrapCommit": in.LBCommit,
 				"pass":                in.Pass,
 				"cores":               in.Cores,
-				"command":             "rootfs.py --bwrap --external-sources --cores N --internal-ci <pass> --mirror file://<mirror>",
+				"command":             command,
 			},
 			"internalParameters":   map[string]any{"runnerImage": in.RunnerImage},
 			"resolvedDependencies": deps,

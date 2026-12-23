@@ -105,7 +105,8 @@ findutils 4.2.33, perl 5.42, Python 3.11.1 and bison 3.8.2 sufficed: no upgrade
 for these steps. rsync is absent in pass3, so the kernel headers use `make
 headers` plus a copy of the `.h` files instead of `headers_install`. The image
 is published as `seed0:lb-<commit>-cross`; the seed1-sources ref is recorded in
-`/seed1/sources.ref` (not yet in the provenance predicate).
+`/seed1/sources.ref` and in the signed provenance predicate, together with the
+command that ran and the go-zpkg/seed commit whose scripts ran.
 
 ## Not verified by the design review
 
