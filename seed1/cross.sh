@@ -82,7 +82,7 @@ binutils() {
 	cd "$BLD/binutils"
 	"$SRC/binutils-2.41/configure" --prefix="$TOOLS" --with-sysroot="$SYSROOT" \
 		--target="$TGT" --disable-nls --enable-gprofng=no --disable-werror \
-		--enable-new-dtags --enable-default-hash-style=gnu
+		--enable-new-dtags --enable-default-hash-style=gnu --enable-deterministic-archives
 	make -j"$JOBS"
 	make install
 }
