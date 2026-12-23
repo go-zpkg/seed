@@ -44,11 +44,24 @@ step() {
 	echo "=== $name: done in $(($(now) - t))s"
 }
 
+# sortlt: libtool lists the members of an extracted convenience archive in
+# directory order, which is the file system's; sorting it makes the archives
+# independent of the volume (see cross.sh). The file's time is kept.
+sortlt() {
+	local f
+	for f in $(find "$SRC" -name ltmain.sh); do
+		sed -e 's/-print | \$NL2SP`$/-print | sort | $NL2SP`/' "$f" >"$f.new"
+		touch -r "$f" "$f.new"
+		mv "$f.new" "$f"
+	done
+}
+
 # unpack NAME-VERSION ARCHIVE: the tree lands in $SRC/NAME-VERSION.
 unpack() {
 	local f=/in/mirror/$1
 	[ -f "$f" ] || f=/in/s1src/$1
 	tar --no-same-owner -xf "$f" -C "$SRC"
+	sortlt
 }
 
 # fresh DIR: an empty build directory, entered.

@@ -46,6 +46,22 @@ extract() {
 	esac
 }
 
+# sortlt: libtool lists the members of an extracted convenience archive with
+# `find`, in directory order, and that order is that of the file system: the
+# same build laid libsframe's objects into libbfd.a in two orders on two ext4
+# volumes, and linked objdump differently (the seed1-repro job measured it,
+# run 51274060375). Sorting the list makes the archives independent of the
+# volume. The edit keeps the file's time, so nothing is regenerated.
+sortlt() {
+	local f
+	for f in $(find "$SRC" -name ltmain.sh); do
+		sed -e 's/-print | \$NL2SP`$/-print | sort | $NL2SP`/' "$f" >"$f.new"
+		touch -r "$f" "$f.new"
+		mv "$f.new" "$f"
+	done
+	grep -q -e '-print | sort | \$NL2SP`$' "$SRC/binutils-2.41/ltmain.sh"
+}
+
 unpack() {
 	rm -rf "$S/src" "$S/build" "$S/tools" "$S/sysroot"
 	mkdir -p "$SRC" "$BLD" "$TOOLS" "$SYSROOT/usr"
@@ -60,6 +76,7 @@ unpack() {
 	mv "$SRC/gmp-6.2.1" "$SRC/gcc-15.2.0/gmp"
 	mv "$SRC/mpfr-4.1.0" "$SRC/gcc-15.2.0/mpfr"
 	mv "$SRC/mpc-1.2.1" "$SRC/gcc-15.2.0/mpc"
+	sortlt
 	# Merged-usr sysroot, and the x86_64 loader's directory.
 	ln -s usr/lib "$SYSROOT/lib"
 	mkdir -p "$SYSROOT/usr/lib" "$SYSROOT/usr/bin" "$SYSROOT/usr/sbin" "$SYSROOT/lib64"

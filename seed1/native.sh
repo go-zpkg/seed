@@ -39,8 +39,21 @@ step() {
 	echo "=== $name: done in $(($(now) - t))s"
 }
 
+# sortlt: libtool lists the members of an extracted convenience archive in
+# directory order, which is the file system's; sorting it makes the archives
+# independent of the volume (see cross.sh). The file's time is kept.
+sortlt() {
+	local f
+	for f in $(find "$SRC" -name ltmain.sh); do
+		sed -e 's/-print | \$NL2SP`$/-print | sort | $NL2SP`/' "$f" >"$f.new"
+		touch -r "$f" "$f.new"
+		mv "$f.new" "$f"
+	done
+}
+
 unpack() {
 	tar --no-same-owner -xf "/in/mirror/$1" -C "$SRC"
+	sortlt
 }
 
 fresh() {
@@ -84,8 +97,15 @@ perl_() {
 	unpack perl-5.42.0.tar.xz
 	cd "$SRC/perl-5.42.0"
 	# The identity of the build host (uname, host and domain names, the user) is
-	# written into Config.pm; fixing it removes most of that dependence. Whether
-	# the rest (osvers, cf_time) varies is what the seed1-repro job measures.
+	# written into Config.pm; fixing it removes most of that dependence. The
+	# remaining two, the running kernel's release (osvers, from `uname -r`) and
+	# the build time (cf_time, which Configure computes unconditionally), reach
+	# Config_heavy.pl, config.h, perlbug and perlthanks; the first reproducibility
+	# run caught both. Configure sources config.over after it has computed them.
+	cat >config.over <<EOF
+osvers='seed'
+cf_time='$(TZ=UTC date -d "@$SOURCE_DATE_EPOCH")'
+EOF
 	sh Configure -des -Dprefix=/usr -Dvendorprefix=/usr -Duseshrplib \
 		-Dcc=gcc -Dcf_by=seed -Dcf_email=seed@localhost -Dperladmin=root \
 		-Dmyhostname=localhost -Dmydomain=.local -Dmyuname=x86_64-seed-linux-gnu \
