@@ -107,8 +107,8 @@ the same script offline under bwrap, prepares the tree as the publishing job
 does, and runs `seedtool verify-repro` against the published tag of its own
 stage: the published layer is pulled (signature verified), both directories are
 listed the same way, and the job fails unless the two diffIDs are identical,
-printing every difference otherwise. A difference is therefore attributed to
-the stage that made it, and the log of a failing job is the list of files to fix.
+printing the first 50 differences and the count of the rest otherwise
+(`--max-diffs`). A difference is therefore attributed to the stage that made it.
 
 The live-bootstrap tree is published the same way, for the same reason: a
 `git clone --recursive` reaches git.savannah.nongnu.org (the `mescc-tools`

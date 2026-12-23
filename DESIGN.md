@@ -135,7 +135,7 @@ independent rebuild per stage, each from the published image of the stage before
 it and each compared with its own published layer by `seedtool verify-repro`.
 Per stage, not only for the final image, so that a difference names its stage.
 The jobs hold no key and no write scope; the verdict is the job conclusion and
-the log (both diffIDs and the differing entries).
+the log (both diffIDs and the first differing entries, 50 by default).
 
 ## Not verified by the design review
 
