@@ -138,7 +138,7 @@ jobs:
           --ref ghcr.io/go-zpkg/seed0-sources:lb-${{ env.LB_COMMIT }}
           --lb-dir live-bootstrap --mirror-dir "$RUNNER_TEMP/mirror"
           --ref-out "$RUNNER_TEMP/mirror.ref"
-      - name: pull the verified seed1-sources (it must exist: no fetch here)
+      - name: "pull the verified seed1-sources (it must exist, no fetch here)"
         env:
           OCI_USERNAME: ${{ github.actor }}
           OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
