@@ -168,7 +168,7 @@ jobs:
           --ro-bind "$RUNNER_TEMP/sources1" /in/s1src
           --ro-bind seed1/cross.sh /in/cross.sh
           --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0
-          --setenv JOBS "$(nproc)"
+          --clearenv --setenv HOME /root --setenv JOBS "$(nproc)"
           /usr/bin/bash /in/cross.sh
       - name: disk used by the build (measurement, printed in the log)
         run: >
@@ -189,7 +189,7 @@ jobs:
           --mirror-ref-file "$RUNNER_TEMP/mirror.ref"
           --base-ref-file "$RUNNER_TEMP/base.ref"
           --pass cross --cores "$(nproc)"
-          --command "bwrap --bind <pass3 rootfs> / --ro-bind <mirror> /in/mirror --ro-bind <seed1-sources> /in/s1src --ro-bind seed1/cross.sh /in/cross.sh --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0 --setenv JOBS $(nproc) /usr/bin/bash /in/cross.sh"
+          --command "bwrap --bind <pass3 rootfs> / --ro-bind <mirror> /in/mirror --ro-bind <seed1-sources> /in/s1src --ro-bind seed1/cross.sh /in/cross.sh --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0 --clearenv --setenv HOME /root --setenv JOBS $(nproc) /usr/bin/bash /in/cross.sh"
           --sources1-ref-file "$RUNNER_TEMP/sources1.ref"
           --workflow-commit "${{ github.sha }}"
           --run-url "$RUN_URL"
@@ -274,7 +274,7 @@ jobs:
           --ro-bind "$RUNNER_TEMP/sources1" /in/s1src
           --ro-bind seed1/stage2.sh /in/stage2.sh
           --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0
-          --setenv JOBS "$(nproc)"
+          --clearenv --setenv HOME /root --setenv JOBS "$(nproc)"
           /usr/bin/bash /in/stage2.sh
       - name: disk used by the build (measurement, printed in the log)
         run: >
@@ -295,7 +295,7 @@ jobs:
           --mirror-ref-file "$RUNNER_TEMP/mirror.ref"
           --base-ref-file "$RUNNER_TEMP/base.ref"
           --pass stage2 --cores "$(nproc)"
-          --command "bwrap --bind <cross rootfs> / --ro-bind <mirror> /in/mirror --ro-bind <seed1-sources> /in/s1src --ro-bind seed1/stage2.sh /in/stage2.sh --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0 --setenv JOBS $(nproc) /usr/bin/bash /in/stage2.sh"
+          --command "bwrap --bind <cross rootfs> / --ro-bind <mirror> /in/mirror --ro-bind <seed1-sources> /in/s1src --ro-bind seed1/stage2.sh /in/stage2.sh --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0 --clearenv --setenv HOME /root --setenv JOBS $(nproc) /usr/bin/bash /in/stage2.sh"
           --sources1-ref-file "$RUNNER_TEMP/sources1.ref"
           --workflow-commit "${{ github.sha }}"
           --run-url "$RUN_URL"
@@ -371,7 +371,7 @@ jobs:
           --ro-bind "$RUNNER_TEMP/mirror" /in/mirror
           --ro-bind seed1/native.sh /in/native.sh
           --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0
-          --setenv JOBS "$(nproc)"
+          --clearenv --setenv HOME /root --setenv JOBS "$(nproc)"
           /usr/bin/bash /in/native.sh
       - name: disk used by the build (measurement, printed in the log)
         run: >
@@ -391,7 +391,7 @@ jobs:
           --base-ref-file "$RUNNER_TEMP/base.ref"
           --sources1-ref-file "$RUNNER_TEMP/root/seed1/sources.ref"
           --pass seed1 --cores "$(nproc)"
-          --command "bwrap --bind <stage2 /seed1/sysroot> / --ro-bind <mirror> /in/mirror --ro-bind seed1/native.sh /in/native.sh --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0 --setenv JOBS $(nproc) /usr/bin/bash /in/native.sh"
+          --command "bwrap --bind <stage2 /seed1/sysroot> / --ro-bind <mirror> /in/mirror --ro-bind seed1/native.sh /in/native.sh --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0 --clearenv --setenv HOME /root --setenv JOBS $(nproc) /usr/bin/bash /in/native.sh"
           --workflow-commit "${{ github.sha }}"
           --run-url "$RUN_URL"
           --workflow-ref "$WORKFLOW_REF"
@@ -473,7 +473,7 @@ jobs:
           --ro-bind "$RUNNER_TEMP/sources1" /in/s1src
           --ro-bind seed1/cross.sh /in/cross.sh
           --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0
-          --setenv JOBS "$(nproc)"
+          --clearenv --setenv HOME /root --setenv JOBS "$(nproc)"
           /usr/bin/bash /in/cross.sh
       - name: leave results only, as the publishing job does
         run: >
@@ -548,7 +548,7 @@ jobs:
           --ro-bind "$RUNNER_TEMP/sources1" /in/s1src
           --ro-bind seed1/stage2.sh /in/stage2.sh
           --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0
-          --setenv JOBS "$(nproc)"
+          --clearenv --setenv HOME /root --setenv JOBS "$(nproc)"
           /usr/bin/bash /in/stage2.sh
       - name: leave results only, as the publishing job does
         run: >
@@ -613,7 +613,7 @@ jobs:
           --ro-bind "$RUNNER_TEMP/mirror" /in/mirror
           --ro-bind seed1/native.sh /in/native.sh
           --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0
-          --setenv JOBS "$(nproc)"
+          --clearenv --setenv HOME /root --setenv JOBS "$(nproc)"
           /usr/bin/bash /in/native.sh
       - name: leave the seed1 root only, as the publishing job does
         run: rm -rf "$RUNNER_TEMP/root/seed1/sysroot/in"

@@ -75,7 +75,10 @@ and runs `seed1/stage2.sh` the same way (bwrap, no network): libstdc++, the base
 userland cross-built into `/seed1/sysroot` (m4, bash, coreutils 9.4, diffutils,
 file, findutils 4.10.0, gawk, grep, gzip, make, patch, sed, tar), then binutils
 2.41 and gcc 15.2.0 pass 2 installed under `/seed1/sysroot/usr` (libraries in
-`usr/lib`, never `lib64`). The result is published as
+`usr/lib`, never `lib64`). Every bwrap runs with `--clearenv` (only `HOME` and
+`JOBS` are set; the scripts export their own `PATH`, `LC_ALL` and
+`SOURCE_DATE_EPOCH`), and the pass-1 `/tools` headers are removed from the
+sysroot once the sanity step has passed. The result is published as
 `ghcr.io/go-zpkg/seed0:lb-<commit>-stage2`. coreutils 9.4 and findutils 4.10.0
 are pinned in `seed1/sources.txt` (the mirror's versions do not build against
 glibc 2.41), so `SEED1_SOURCES_TAG` is `s3`. `s3` also moves the second host of
