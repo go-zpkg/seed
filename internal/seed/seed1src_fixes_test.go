@@ -132,8 +132,10 @@ func TestSameKeyStateIdentityRevocation(t *testing.T) {
 		b.Identities[name] = id
 	}
 	// The only shared identity is revoked on one side: nothing live is shared.
-	if err := sameKeyState(a, b); err == nil || !strings.Contains(err.Error(), "share no identity") {
-		t.Fatalf("only identity revoked on one side: %v", err)
+	for _, p := range [][2]*openpgp.Entity{{a, b}, {b, a}} {
+		if err := sameKeyState(p[0], p[1]); err == nil || !strings.Contains(err.Error(), "share no identity") {
+			t.Fatalf("only identity revoked on one side: %v", err)
+		}
 	}
 	// An obsolete address revoked on one host only (a stale keyring predates the
 	// revocation) does not make the key unusable while another identity is shared.
