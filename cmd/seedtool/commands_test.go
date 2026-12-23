@@ -166,6 +166,35 @@ func TestProvenanceWrites(t *testing.T) {
 	}
 }
 
+func TestProvenanceSeed1Stage(t *testing.T) {
+	f := newFixture(t)
+	d := t.TempDir()
+	base, s1 := filepath.Join(d, "base"), filepath.Join(d, "s1")
+	put(t, base, "reg.test/o/pass3@sha256:"+strings.Repeat("a", 64)+"\n")
+	put(t, s1, "reg.test/o/seed1-sources@sha256:"+strings.Repeat("e", 64)+"\n")
+	args := append(f.provArgs(map[string]string{"pass": "cross"}),
+		"--base-ref-file", base, "--sources1-ref-file", s1,
+		"--command", "bash /in/cross.sh", "--workflow-commit", strings.Repeat("f", 40))
+	if _, err := run(t, noEnv, args...); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(f.out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"seed1-sources@sha256:" + strings.Repeat("e", 64), "bash /in/cross.sh", strings.Repeat("f", 40)} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("predicate lacks %q", want)
+		}
+	}
+	// An unreadable ref file is an error, not an absent dependency.
+	// (pass1 would be complete without it, so only the read error can refuse.)
+	bad := append(f.provArgs(nil), "--sources1-ref-file", filepath.Join(d, "missing"))
+	if _, err := run(t, noEnv, bad...); err == nil {
+		t.Error("an unreadable sources1 ref file was accepted")
+	}
+}
+
 func TestProvenanceRefusals(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "none")
 	cases := []struct {
