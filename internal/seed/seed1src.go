@@ -530,7 +530,8 @@ func FetchKey(k KeyPin, c *http.Client) ([]byte, error) {
 
 // sameKeyState refuses two copies of one key that differ in what decides which
 // signatures to trust: the set of signing subkeys, and the revocations of the
-// primary key and of each subkey. Identities may differ (see below). Copy A is
+// primary key and of each subkey, and the key lifetime set on each shared
+// identity and each signing subkey. Identities may differ (see below). Copy A is
 // what gets written, so a key or subkey revocation only host B knows would be
 // silently dropped; neither host is believed over the other.
 func sameKeyState(a, b *openpgp.Entity) error {
@@ -549,7 +550,12 @@ func sameKeyState(a, b *openpgp.Entity) error {
 	for name, ia := range a.Identities {
 		if ib, ok := b.Identities[name]; ok && len(ia.Revocations) == 0 && len(ib.Revocations) == 0 {
 			live = true
-			break
+			// A stale copy carries an older self-signature, hence another expiry
+			// (keyserver.ubuntu.com serves 35b17df5 as expired): two lifetimes for one
+			// identity are two states of the key, not a difference to ignore.
+			if x, y := lifetime(ia.SelfSignature), lifetime(ib.SelfSignature); x != y {
+				return fmt.Errorf("identity %q: key lifetime %s on one host, %s on the other", name, x, y)
+			}
 		}
 	}
 	if !live {
@@ -586,7 +592,29 @@ func sameKeyState(a, b *openpgp.Entity) error {
 			return fmt.Errorf("signing subkey %s is listed by one host only", fp)
 		}
 	}
+	// Both sets list the same subkeys now: a stale copy has another expiry.
+	life := func(e *openpgp.Entity) map[string]string {
+		m := map[string]string{}
+		for _, sk := range e.Subkeys {
+			m[hex.EncodeToString(sk.PublicKey.Fingerprint)] = lifetime(sk.Sig)
+		}
+		return m
+	}
+	lb := life(b)
+	for fp, x := range life(a) {
+		if _, signs := sa[fp]; signs && x != lb[fp] {
+			return fmt.Errorf("signing subkey %s: key lifetime %s on one host, %s on the other", fp, x, lb[fp])
+		}
+	}
 	return nil
+}
+
+// lifetime renders the key lifetime a self-signature sets, "none" for no expiry.
+func lifetime(s *packet.Signature) string {
+	if s == nil || s.KeyLifetimeSecs == nil {
+		return "none"
+	}
+	return fmt.Sprintf("%ds", *s.KeyLifetimeSecs)
 }
 
 // Seams: tests make the library calls fail or answer what no input can make

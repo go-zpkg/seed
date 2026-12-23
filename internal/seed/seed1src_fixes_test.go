@@ -213,6 +213,82 @@ func TestSameKeyStateFlaglessSubkey(t *testing.T) {
 	}
 }
 
+// A stale copy of a key (an older self-signature, so another expiry) is a
+// different key state, on an identity and on a signing subkey, in either order.
+func TestSameKeyStateLifetime(t *testing.T) {
+	secs := func(n uint32) *uint32 { return &n }
+	for _, where := range []string{"identity", "subkey"} {
+		a, b := newEntity(t, "k"), newEntity(t, "k")
+		for _, e := range []*openpgp.Entity{a, b} {
+			if err := e.AddSigningSubkey(nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		b.Identities = map[string]*openpgp.Identity{}
+		for n, id := range a.Identities {
+			c := *id
+			b.Identities[n] = &c
+		}
+		b.Subkeys = append([]openpgp.Subkey{}, a.Subkeys...)
+		sigs := func(e *openpgp.Entity) []*packet.Signature {
+			var s []*packet.Signature
+			for _, id := range e.Identities {
+				s = append(s, id.SelfSignature)
+			}
+			return append(s, e.Subkeys[len(e.Subkeys)-1].Sig)
+		}
+		for _, s := range sigs(a) {
+			s.KeyLifetimeSecs = secs(100)
+		}
+		if err := sameKeyState(a, b); err != nil {
+			t.Fatalf("%s: same lifetimes refused: %v", where, err)
+		}
+		if where == "identity" {
+			for _, id := range b.Identities {
+				c := *id.SelfSignature
+				c.KeyLifetimeSecs = secs(200)
+				id.SelfSignature = &c
+			}
+		} else {
+			sk := b.Subkeys[len(b.Subkeys)-1]
+			c := *sk.Sig
+			c.KeyLifetimeSecs = secs(200)
+			sk.Sig = &c
+			b.Subkeys[len(b.Subkeys)-1] = sk
+		}
+		for _, p := range [][2]*openpgp.Entity{{a, b}, {b, a}} {
+			if err := sameKeyState(p[0], p[1]); err == nil {
+				t.Fatalf("%s: lifetime differs between hosts: accepted", where)
+			}
+		}
+	}
+}
+
+func TestLifetime(t *testing.T) {
+	n := uint32(7)
+	for _, c := range []struct {
+		s    *packet.Signature
+		want string
+	}{
+		{nil, "none"},
+		{&packet.Signature{}, "none"},
+		{&packet.Signature{KeyLifetimeSecs: &n}, "7s"},
+	} {
+		func() {
+			// A guard against a nil dereference is held by an assertion, not by the
+			// crash its removal causes.
+			defer func() {
+				if r := recover(); r != nil {
+					t.Errorf("lifetime(%v) panicked: %v", c.s, r)
+				}
+			}()
+			if got := lifetime(c.s); got != c.want {
+				t.Errorf("lifetime(%v) = %q, want %q", c.s, got, c.want)
+			}
+		}()
+	}
+}
+
 // An entry that is wanted but is not a regular file: an entry that is wanted but is not a regular
 // file (a symlink standing in for a tarball) is refused by the file-type
 // check, not by the name check.
