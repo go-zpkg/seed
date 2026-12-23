@@ -97,9 +97,10 @@ jobs:
   cross:
     needs: seed1-sources
     runs-on: ubuntu-24.04
-    # Measured on a 4-job build: 23 min of compilation (gcc pass 1 14 min,
-    # glibc 7 min, binutils 1.5 min); the pull and the publish come on top.
-    timeout-minutes: 120
+    # Measured on the GitHub runner (4 cores), run 51212831482: the job took 27
+    # min (setup and pulls 4, build 19m41s = gcc pass 1 13 min, glibc 5 min,
+    # binutils 1 min; publish 3m20s). Twice that, for a slow runner.
+    timeout-minutes: 60
     environment: seed-publish
     if: github.ref == 'refs/heads/main'
     permissions:
@@ -160,6 +161,9 @@ jobs:
           --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0
           --setenv JOBS "$(nproc)"
           /usr/bin/bash /in/cross.sh
+      - name: disk used by the build (measurement, printed in the log)
+        run: >
+          df -h "$RUNNER_TEMP" && du -sh "$RUNNER_TEMP/root" "$RUNNER_TEMP/root/seed1"
       - name: leave results only, and record what the build read
         run: >
           rm -rf "$RUNNER_TEMP/root/in" &&
@@ -176,7 +180,7 @@ jobs:
           --mirror-ref-file "$RUNNER_TEMP/mirror.ref"
           --base-ref-file "$RUNNER_TEMP/base.ref"
           --pass cross --cores "$(nproc)"
-          --command "bwrap --bind <pass3 rootfs> / --ro-bind <mirror> /in/mirror --ro-bind <seed1-sources> /in/s1src --ro-bind seed1/cross.sh /in/cross.sh --unshare-all /usr/bin/bash /in/cross.sh"
+          --command "bwrap --bind <pass3 rootfs> / --ro-bind <mirror> /in/mirror --ro-bind <seed1-sources> /in/s1src --ro-bind seed1/cross.sh /in/cross.sh --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0 --setenv JOBS $(nproc) /usr/bin/bash /in/cross.sh"
           --sources1-ref-file "$RUNNER_TEMP/sources1.ref"
           --workflow-commit "${{ github.sha }}"
           --run-url "$RUN_URL"
