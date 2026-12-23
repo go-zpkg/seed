@@ -68,6 +68,18 @@ no network: Linux 6.12 UAPI headers, binutils 2.41 and gcc 15.2.0 (pass1) for
 `/lib64/ld-linux-x86-64.so.2`). The result, `/seed1/tools` and `/seed1/sysroot`
 on top of pass3, is published as `ghcr.io/go-zpkg/seed0:lb-<commit>-cross`.
 
+### stage2 (M3)
+
+The `stage2` job pulls the cross image by the digest the `cross` job published
+and runs `seed1/stage2.sh` the same way (bwrap, no network): libstdc++, the base
+userland cross-built into `/seed1/sysroot` (m4, bash, coreutils 9.4, diffutils,
+file, findutils 4.10.0, gawk, grep, gzip, make, patch, sed, tar), then binutils
+2.41 and gcc 15.2.0 pass 2 installed under `/seed1/sysroot/usr` (libraries in
+`usr/lib`, never `lib64`). The result is published as
+`ghcr.io/go-zpkg/seed0:lb-<commit>-stage2`. coreutils 9.4 and findutils 4.10.0
+are pinned in `seed1/sources.txt` (the mirror's versions do not build against
+glibc 2.41), so `SEED1_SOURCES_TAG` is `s2`.
+
 The live-bootstrap tree is published the same way, for the same reason: a
 `git clone --recursive` reaches git.savannah.nongnu.org (the `mescc-tools`
 submodule) and GitHub at run time, and a build whose inputs depend on those

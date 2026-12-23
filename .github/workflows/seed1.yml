@@ -13,6 +13,10 @@ name: seed1
 #                  binutils 2.41 and gcc 15.2.0 pass 1 (/seed1/tools), and the
 #                  glibc 2.41 sysroot (/seed1/sysroot), built by seed1/cross.sh
 #                  under bwrap with no network.
+#   stage2         ghcr.io/go-zpkg/seed0:lb-<commit>-stage2
+#                  the cross image plus libstdc++, the base userland (bash,
+#                  coreutils, make, ...) cross-built into /seed1/sysroot, and the
+#                  native binutils and gcc 15.2.0 pass 2, by seed1/stage2.sh.
 #
 # Manual only: a publish is a decision, not a side effect of a push.
 # No build job reaches the network: they pull this artifact and seed0 by digest.
@@ -37,7 +41,7 @@ env:
   LB_COMMIT: 390b0f2633f1fbcf0da8120fae580df6ab81e178
   # Bumped, in the same PR, with any change to seed1/sources.txt: tags are
   # immutable, so a changed pin list needs a new tag.
-  SEED1_SOURCES_TAG: s1
+  SEED1_SOURCES_TAG: s2
 
 jobs:
   seed1-sources:
@@ -99,8 +103,9 @@ jobs:
     runs-on: ubuntu-24.04
     # Measured on the GitHub runner (4 cores), run 51212831482: the job took 27
     # min (setup and pulls 4, build 19m41s = gcc pass 1 13 min, glibc 5 min,
-    # binutils 1 min; publish 3m20s). Twice that, for a slow runner.
-    timeout-minutes: 60
+    # binutils 1 min; publish 3m20s); run 51228373359 took 45m (build 35m19s).
+    # Runner speed varies by 1.8x: allow twice the slower run.
+    timeout-minutes: 90
     environment: seed-publish
     if: github.ref == 'refs/heads/main'
     permissions:
@@ -196,6 +201,112 @@ jobs:
         run: >
           "$RUNNER_TEMP/seedtool" publish
           --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-cross
+          --dir "$RUNNER_TEMP/root"
+          --predicate "$RUNNER_TEMP/predicate.json"
+          --digest-out "$GITHUB_OUTPUT"
+
+  stage2:
+    needs: cross
+    runs-on: ubuntu-24.04
+    # Measured on a 32-core host (offload): 20 min, of which gcc pass 2 8 min.
+    # The cross build took 19 to 35 min on the 4-core runner against 11 min on
+    # that host (1.8 to 3.2x), so about 64 min is expected here; allow 120.
+    timeout-minutes: 120
+    environment: seed-publish
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+      id-token: none
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/lb-setup
+        with:
+          lb-commit: ${{ env.LB_COMMIT }}
+          signing-key: ${{ secrets.ZPKG_SIGNING_KEY }}
+          oci-password: ${{ secrets.GITHUB_TOKEN }}
+      - name: pull the cross image, by the digest the cross job published
+        env:
+          CROSS_DIGEST: ${{ needs.cross.outputs.digest }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          test -n "$CROSS_DIGEST" &&
+          "$RUNNER_TEMP/seedtool" image pull
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-cross
+          --expect-digest "$CROSS_DIGEST"
+          --dir "$RUNNER_TEMP/root"
+          --ref-out "$RUNNER_TEMP/base.ref"
+      - name: pull the published distfile mirror (never upstream)
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" mirror pull --require
+          --ref ghcr.io/go-zpkg/seed0-sources:lb-${{ env.LB_COMMIT }}
+          --lb-dir live-bootstrap --mirror-dir "$RUNNER_TEMP/mirror"
+          --ref-out "$RUNNER_TEMP/mirror.ref"
+      - name: "pull the verified seed1-sources (it must exist, no fetch here)"
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" sources1 pull
+          --ref ghcr.io/go-zpkg/seed1-sources:${{ env.SEED1_SOURCES_TAG }}
+          --dir "$RUNNER_TEMP/sources1" --mirror-dir "$RUNNER_TEMP/mirror"
+          --ref-out "$RUNNER_TEMP/sources1.ref"
+      - name: mount points in the image root
+        run: >
+          mkdir -p "$RUNNER_TEMP/root/in/mirror" "$RUNNER_TEMP/root/in/s1src"
+          && touch "$RUNNER_TEMP/root/in/stage2.sh"
+      - name: libstdc++, base userland, binutils and gcc pass 2, offline, under bwrap
+        run: >
+          bwrap --bind "$RUNNER_TEMP/root" /
+          --ro-bind "$RUNNER_TEMP/mirror" /in/mirror
+          --ro-bind "$RUNNER_TEMP/sources1" /in/s1src
+          --ro-bind seed1/stage2.sh /in/stage2.sh
+          --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0
+          --setenv JOBS "$(nproc)"
+          /usr/bin/bash /in/stage2.sh
+      - name: disk used by the build (measurement, printed in the log)
+        run: >
+          df -h "$RUNNER_TEMP" && du -sh "$RUNNER_TEMP/root" "$RUNNER_TEMP/root/seed1"
+      - name: leave results only, and record what the build read
+        run: >
+          rm -rf "$RUNNER_TEMP/root/in" &&
+          cp "$RUNNER_TEMP/sources1.ref" "$RUNNER_TEMP/root/seed1/sources.ref"
+      - name: write the provenance predicate
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: >
+          "$RUNNER_TEMP/seedtool" provenance
+          --lb-dir live-bootstrap --lb-commit ${{ env.LB_COMMIT }}
+          --submodule-status "$RUNNER_TEMP/submodules.txt"
+          --mirror-dir "$RUNNER_TEMP/mirror"
+          --mirror-ref-file "$RUNNER_TEMP/mirror.ref"
+          --base-ref-file "$RUNNER_TEMP/base.ref"
+          --pass stage2 --cores "$(nproc)"
+          --command "bwrap --bind <cross rootfs> / --ro-bind <mirror> /in/mirror --ro-bind <seed1-sources> /in/s1src --ro-bind seed1/stage2.sh /in/stage2.sh --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0 --setenv JOBS $(nproc) /usr/bin/bash /in/stage2.sh"
+          --sources1-ref-file "$RUNNER_TEMP/sources1.ref"
+          --workflow-commit "${{ github.sha }}"
+          --run-url "$RUN_URL"
+          --workflow-ref "$WORKFLOW_REF"
+          --runner-image "ubuntu-24.04 ${ImageVersion}"
+          --out "$RUNNER_TEMP/predicate.json"
+      - name: publish the stage2 image
+        id: publish
+        env:
+          SIGNING_KEY: ${{ secrets.ZPKG_SIGNING_KEY }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" publish
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-stage2
           --dir "$RUNNER_TEMP/root"
           --predicate "$RUNNER_TEMP/predicate.json"
           --digest-out "$GITHUB_OUTPUT"

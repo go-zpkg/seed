@@ -108,6 +108,20 @@ is published as `seed0:lb-<commit>-cross`; the seed1-sources ref is recorded in
 `/seed1/sources.ref` and in the signed provenance predicate, together with the
 command that ran and the go-zpkg/seed commit whose scripts ran.
 
+PR 3 is the `stage2` job (`seed1/stage2.sh`), run on the cross image the same
+way. The cross gcc gets the LFS `t-linux64` edit so that x86_64 libraries go in
+`usr/lib` (gcc pass 2 got it too); without it libgcc_s and libstdc++ landed in
+`usr/lib64`. Measured: the cross job on a GitHub 4-core runner took 45 min in
+one run (build 35m19s: gcc pass1 1353 s, glibc 614 s, binutils 91 s) and 27 min
+in another (build 19m41s), so runner speed varies by 1.8x; the runner had 97 GB
+free after the build (on the offload host `/seed1` is 3.3 GB after stage2). On the 32-core offload
+host: cross 660 s, stage2 1203 s (JOBS=16, gcc pass 2 about 500 s). Pins that
+changed: coreutils 9.4 and findutils 4.10.0 (the mirror's 9.4 tarball is a git
+snapshot with no configure script and its 6.10 fails in gnulib on glibc 2.41;
+findutils 4.2.33 fails in gnulib too), make-4.2.1 needs `CPPFLAGS=-D__alloca=alloca
+-D__stat=stat`, and gcc 15's C23 defaults need `-std=gnu17` and four
+`-Wno-error` flags for the old bash and for the cross-built userland.
+
 ## Not verified by the design review
 
 Guix comparison, Mes aarch64/TinyCC status, hex0 seed size, build times.
