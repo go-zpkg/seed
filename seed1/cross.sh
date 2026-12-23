@@ -1,0 +1,140 @@
+#!/usr/bin/bash
+# seed1 `cross` job, steps 1-4 (DESIGN.md, M3 plan): kernel UAPI headers, a
+# cross binutils, gcc pass 1, and glibc 2.41, for x86_64-linux-gnu, built by the
+# seed0 pass3 compilers. It runs as root inside bwrap with the pass3 rootfs as
+# `/`, no network, and reads only:
+#
+#   /in/mirror   the seed0-sources distfile mirror (gcc, binutils, gmp, mpfr, mpc)
+#   /in/s1src    the verified seed1-sources artifact (glibc, linux)
+#
+# Everything it leaves is under /seed1/tools (cross compilers) and /seed1/sysroot
+# (headers and glibc); /seed1/src and /seed1/build are removed at the end, so the
+# published layer holds results only.
+set -eu
+
+JOBS=${JOBS:-4}
+S=/seed1
+SRC=$S/src
+BLD=$S/build
+TGT=x86_64-seed-linux-gnu
+TOOLS=$S/tools
+SYSROOT=$S/sysroot
+
+export LC_ALL=POSIX
+export PATH=$TOOLS/bin:/usr/bin
+# Fixed so that a second, independent build embeds the same strings.
+export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-1}
+umask 022
+
+now() { date +%s; }
+T0=$(now)
+step() {
+	local name=$1
+	shift
+	local t=$(now)
+	echo "=== $name: start (+$((t - T0))s)"
+	"$@"
+	echo "=== $name: done in $(($(now) - t))s"
+}
+
+extract() {
+	local f=$1
+	case $f in
+	*.tar.xz) tar --no-same-owner -xJf "$f" -C "$SRC" ;;
+	*.tar.gz) tar --no-same-owner -xzf "$f" -C "$SRC" ;;
+	*) echo "unknown archive $f" >&2; return 1 ;;
+	esac
+}
+
+unpack() {
+	rm -rf "$S/src" "$S/build" "$S/tools" "$S/sysroot"
+	mkdir -p "$SRC" "$BLD" "$TOOLS" "$SYSROOT/usr"
+	extract /in/s1src/glibc-2.41.tar.xz
+	extract /in/s1src/linux-6.12.120.tar.xz
+	extract /in/mirror/binutils-2.41.tar.xz
+	extract /in/mirror/gcc-15.2.0.tar.xz
+	extract /in/mirror/gmp-6.2.1.tar.xz
+	extract /in/mirror/mpfr-4.1.0.tar.xz
+	extract /in/mirror/mpc-1.2.1.tar.gz
+	# gcc builds its three math libraries in-tree (LFS 5.3).
+	mv "$SRC/gmp-6.2.1" "$SRC/gcc-15.2.0/gmp"
+	mv "$SRC/mpfr-4.1.0" "$SRC/gcc-15.2.0/mpfr"
+	mv "$SRC/mpc-1.2.1" "$SRC/gcc-15.2.0/mpc"
+	# Merged-usr sysroot, and the x86_64 loader's directory.
+	ln -s usr/lib "$SYSROOT/lib"
+	mkdir -p "$SYSROOT/usr/lib" "$SYSROOT/usr/bin" "$SYSROOT/usr/sbin" "$SYSROOT/lib64"
+	ln -s usr/bin "$SYSROOT/bin"
+	ln -s usr/sbin "$SYSROOT/sbin"
+}
+
+headers() {
+	cd "$SRC/linux-6.12.120"
+	make mrproper
+	# `headers_install` needs rsync, which pass3 lacks: build into usr/include
+	# in the tree and copy the .h files (the LFS 5.4 recipe).
+	make -j"$JOBS" ARCH=x86_64 HOSTCC=gcc headers
+	find usr/include -type f ! -name '*.h' -delete
+	cp -r usr/include "$SYSROOT/usr"
+}
+
+binutils() {
+	mkdir -p "$BLD/binutils"
+	cd "$BLD/binutils"
+	"$SRC/binutils-2.41/configure" --prefix="$TOOLS" --with-sysroot="$SYSROOT" \
+		--target="$TGT" --disable-nls --enable-gprofng=no --disable-werror \
+		--enable-new-dtags --enable-default-hash-style=gnu --enable-deterministic-archives
+	make -j"$JOBS"
+	make install
+}
+
+gcc1() {
+	mkdir -p "$BLD/gcc"
+	cd "$BLD/gcc"
+	"$SRC/gcc-15.2.0/configure" --target="$TGT" --prefix="$TOOLS" \
+		--with-glibc-version=2.41 --with-sysroot="$SYSROOT" --with-newlib \
+		--without-headers --enable-default-pie --enable-default-ssp \
+		--disable-nls --disable-shared --disable-multilib --disable-threads \
+		--disable-libatomic --disable-libgomp --disable-libquadmath \
+		--disable-libssp --disable-libvtv --disable-libstdcxx \
+		--enable-languages=c,c++
+	make -j"$JOBS"
+	make install
+	# The limits.h that the full gcc would have made (LFS 5.3).
+	local d
+	d=$(dirname "$("$TOOLS/bin/$TGT-gcc" -print-libgcc-file-name)")
+	cat "$SRC/gcc-15.2.0/gcc/limitx.h" "$SRC/gcc-15.2.0/gcc/glimits.h" \
+		"$SRC/gcc-15.2.0/gcc/limity.h" >"$d/include/limits.h"
+}
+
+glibc() {
+	mkdir -p "$BLD/glibc"
+	cd "$BLD/glibc"
+	echo "rootsbindir=/usr/sbin" >configparms
+	"$SRC/glibc-2.41/configure" --prefix=/usr --host="$TGT" \
+		--build="$("$SRC/glibc-2.41/scripts/config.guess")" \
+		--enable-kernel=5.4 --with-headers="$SYSROOT/usr/include" \
+		--disable-nscd libc_cv_slibdir=/usr/lib BUILD_CC=gcc
+	make -j"$JOBS"
+	make DESTDIR="$SYSROOT" install
+	# ldd names the loader by its absolute path; the sysroot is the root at run time.
+	sed '/RTLDLIST=/s@/usr@@g' -i "$SYSROOT/usr/bin/ldd"
+}
+
+sanity() {
+	cd "$BLD"
+	echo 'int main(void){return 0;}' >dummy.c
+	"$TGT-gcc" -xc dummy.c -o dummy
+	readelf -l dummy >dummy.rl
+	grep -F '/lib64/ld-linux-x86-64.so.2' dummy.rl
+	rm -f dummy dummy.c dummy.rl
+	"$SYSROOT/usr/bin/ldd" --version >/dev/null 2>&1 || true
+}
+
+step unpack unpack
+step headers headers
+step binutils binutils
+step gcc-pass1 gcc1
+step glibc glibc
+step sanity sanity
+rm -rf "$S/src" "$S/build"
+echo "=== cross: complete in $(($(now) - T0))s"

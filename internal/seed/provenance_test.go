@@ -112,6 +112,64 @@ func TestPredicate(t *testing.T) {
 	}
 }
 
+func TestPredicateSeed1Stage(t *testing.T) {
+	good := func() Inputs {
+		in := goodInputs()
+		in.Pass = "cross"
+		in.BaseRef = "ghcr.io/go-zpkg/seed0@sha256:" + sum
+		in.Command = "bwrap ... bash /in/cross.sh"
+		in.Sources1Ref = "ghcr.io/go-zpkg/seed1-sources@sha256:" + sum
+		in.WorkflowCommit = c40
+		return in
+	}
+	p, err := Predicate(good())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	if err := WriteJSON(&b, p); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"bash /in/cross.sh", "seed1-sources", "workflow-scripts"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("predicate lacks %q", want)
+		}
+	}
+	if strings.Contains(b.String(), "rootfs.py") {
+		t.Error("a seed1 stage claims the live-bootstrap command")
+	}
+	mut := map[string]func(*Inputs){
+		"command":   func(i *Inputs) { i.Command = "" },
+		"commit":    func(i *Inputs) { i.WorkflowCommit = "" },
+		"badcommit": func(i *Inputs) { i.WorkflowCommit = "main" },
+		"sources":   func(i *Inputs) { i.Sources1Ref = "" },
+		"badref":    func(i *Inputs) { i.Sources1Ref = "ghcr.io/x/y:s1" },
+	}
+	for n, f := range mut {
+		in := good()
+		f(&in)
+		if _, err := Predicate(in); err == nil {
+			t.Errorf("%s: incomplete inputs accepted", n)
+		}
+	}
+	// A live-bootstrap pass may also record them, and keeps its default command.
+	in := goodInputs()
+	in.WorkflowCommit = c40
+	p, err = Predicate(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Reset()
+	_ = WriteJSON(&b, p)
+	if !strings.Contains(b.String(), "rootfs.py") || !strings.Contains(b.String(), "workflow-scripts") {
+		t.Error("pass1 lost its command or the workflow commit")
+	}
+	in.WorkflowCommit = "zz"
+	if _, err := Predicate(in); err == nil {
+		t.Error("a malformed workflow commit was accepted on a live-bootstrap pass")
+	}
+}
+
 func FuzzParseSubmoduleStatus(f *testing.F) {
 	f.Add(" " + c40 + " bootstrap-seeds (heads/master)\n")
 	f.Add("-" + c40 + " x\n")

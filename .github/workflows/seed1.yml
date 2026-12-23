@@ -8,12 +8,22 @@ name: seed1
 #                  each checked against its upstream OpenPGP signature under a
 #                  key pinned by fingerprint; the mirror-held gcc, binutils, gmp,
 #                  mpfr and mpc tarballs are re-checked against theirs.
+#   cross          ghcr.io/go-zpkg/seed0:lb-<commit>-cross
+#                  the pass3 rootfs plus /seed1: Linux 6.12 UAPI headers, a cross
+#                  binutils 2.41 and gcc 15.2.0 pass 1 (/seed1/tools), and the
+#                  glibc 2.41 sysroot (/seed1/sysroot), built by seed1/cross.sh
+#                  under bwrap with no network.
 #
 # Manual only: a publish is a decision, not a side effect of a push.
 # No build job reaches the network: they pull this artifact and seed0 by digest.
 
 on:
   workflow_dispatch:
+    inputs:
+      pass3-digest:
+        description: "the manifest digest (sha256:...) of the seed0 pass3 image the cross job builds from (the pass3 job of seed.yml printed it)"
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -83,3 +93,105 @@ jobs:
           --ref ghcr.io/go-zpkg/seed1-sources:${{ env.SEED1_SOURCES_TAG }}
           --dir "$RUNNER_TEMP/sources1" --no-overwrite
           --digest-out "$GITHUB_STEP_SUMMARY"
+
+  cross:
+    needs: seed1-sources
+    runs-on: ubuntu-24.04
+    # Measured on a 4-job build: 23 min of compilation (gcc pass 1 14 min,
+    # glibc 7 min, binutils 1.5 min); the pull and the publish come on top.
+    timeout-minutes: 120
+    environment: seed-publish
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+      id-token: none
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/lb-setup
+        with:
+          lb-commit: ${{ env.LB_COMMIT }}
+          signing-key: ${{ secrets.ZPKG_SIGNING_KEY }}
+          oci-password: ${{ secrets.GITHUB_TOKEN }}
+      - name: pull the pass3 image, by the digest given
+        env:
+          PASS3_DIGEST: ${{ inputs.pass3-digest }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          test -n "$PASS3_DIGEST" &&
+          "$RUNNER_TEMP/seedtool" image pull
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-pass3
+          --expect-digest "$PASS3_DIGEST"
+          --dir "$RUNNER_TEMP/root"
+          --ref-out "$RUNNER_TEMP/base.ref"
+      - name: pull the published distfile mirror (never upstream)
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" mirror pull --require
+          --ref ghcr.io/go-zpkg/seed0-sources:lb-${{ env.LB_COMMIT }}
+          --lb-dir live-bootstrap --mirror-dir "$RUNNER_TEMP/mirror"
+          --ref-out "$RUNNER_TEMP/mirror.ref"
+      - name: "pull the verified seed1-sources (it must exist, no fetch here)"
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" sources1 pull
+          --ref ghcr.io/go-zpkg/seed1-sources:${{ env.SEED1_SOURCES_TAG }}
+          --dir "$RUNNER_TEMP/sources1" --mirror-dir "$RUNNER_TEMP/mirror"
+          --ref-out "$RUNNER_TEMP/sources1.ref"
+      - name: mount points in the image root
+        run: >
+          mkdir -p "$RUNNER_TEMP/root/in/mirror" "$RUNNER_TEMP/root/in/s1src" "$RUNNER_TEMP/root/seed1"
+          && touch "$RUNNER_TEMP/root/in/cross.sh"
+      - name: cross toolchain and glibc, offline, under bwrap
+        run: >
+          bwrap --bind "$RUNNER_TEMP/root" /
+          --ro-bind "$RUNNER_TEMP/mirror" /in/mirror
+          --ro-bind "$RUNNER_TEMP/sources1" /in/s1src
+          --ro-bind seed1/cross.sh /in/cross.sh
+          --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0
+          --setenv JOBS "$(nproc)"
+          /usr/bin/bash /in/cross.sh
+      - name: leave results only, and record what the build read
+        run: >
+          rm -rf "$RUNNER_TEMP/root/in" &&
+          cp "$RUNNER_TEMP/sources1.ref" "$RUNNER_TEMP/root/seed1/sources.ref"
+      - name: write the provenance predicate
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: >
+          "$RUNNER_TEMP/seedtool" provenance
+          --lb-dir live-bootstrap --lb-commit ${{ env.LB_COMMIT }}
+          --submodule-status "$RUNNER_TEMP/submodules.txt"
+          --mirror-dir "$RUNNER_TEMP/mirror"
+          --mirror-ref-file "$RUNNER_TEMP/mirror.ref"
+          --base-ref-file "$RUNNER_TEMP/base.ref"
+          --pass cross --cores "$(nproc)"
+          --command "bwrap --bind <pass3 rootfs> / --ro-bind <mirror> /in/mirror --ro-bind <seed1-sources> /in/s1src --ro-bind seed1/cross.sh /in/cross.sh --unshare-all /usr/bin/bash /in/cross.sh"
+          --sources1-ref-file "$RUNNER_TEMP/sources1.ref"
+          --workflow-commit "${{ github.sha }}"
+          --run-url "$RUN_URL"
+          --workflow-ref "$WORKFLOW_REF"
+          --runner-image "ubuntu-24.04 ${ImageVersion}"
+          --out "$RUNNER_TEMP/predicate.json"
+      - name: publish the cross image
+        id: publish
+        env:
+          SIGNING_KEY: ${{ secrets.ZPKG_SIGNING_KEY }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" publish
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-cross
+          --dir "$RUNNER_TEMP/root"
+          --predicate "$RUNNER_TEMP/predicate.json"
+          --digest-out "$GITHUB_OUTPUT"

@@ -208,7 +208,7 @@ func appendKV(path, key, state string) error {
 
 func provenanceCmd() *cobra.Command {
 	var in seed.Inputs
-	var lb, subFile, mirrorDir, mirrorRefFile, baseRefFile, out string
+	var lb, subFile, mirrorDir, mirrorRefFile, baseRefFile, s1RefFile, out string
 	c := &cobra.Command{
 		Use:   "provenance",
 		Short: "write the SLSA provenance predicate of one build",
@@ -260,6 +260,13 @@ func provenanceCmd() *cobra.Command {
 				}
 				in.BaseRef = strings.TrimSpace(string(bb))
 			}
+			if s1RefFile != "" {
+				sb, err := os.ReadFile(s1RefFile)
+				if err != nil {
+					return err
+				}
+				in.Sources1Ref = strings.TrimSpace(string(sb))
+			}
 			p, err := seed.Predicate(in)
 			if err != nil {
 				return err
@@ -274,7 +281,10 @@ func provenanceCmd() *cobra.Command {
 	fl.StringVar(&mirrorDir, "mirror-dir", "", "flat distfile mirror directory (re-measured and re-verified)")
 	fl.StringVar(&mirrorRefFile, "mirror-ref-file", "", "file written by `publish --ref-out` for the mirror image")
 	fl.StringVar(&baseRefFile, "base-ref-file", "", "file written by `image pull --ref-out`: the previous pass's image this build started from")
-	fl.StringVar(&in.Pass, "pass", "", "live-bootstrap pass (pass1, pass2 or pass3)")
+	fl.StringVar(&s1RefFile, "sources1-ref-file", "", "file written by `sources1 pull --ref-out`: the seed1-sources image the build read")
+	fl.StringVar(&in.Command, "command", "", "the command the build ran (required for a pass other than pass1..pass3)")
+	fl.StringVar(&in.WorkflowCommit, "workflow-commit", "", "go-zpkg/seed commit whose scripts ran (40 hex)")
+	fl.StringVar(&in.Pass, "pass", "", "build name: pass1, pass2, pass3, or a seed1 stage such as cross")
 	fl.StringVar(&in.Cores, "cores", "", "cores given to the build")
 	fl.StringVar(&in.RunURL, "run-url", "", "URL of the workflow run")
 	fl.StringVar(&in.WorkflowRef, "workflow-ref", "", "workflow ref that ran")
