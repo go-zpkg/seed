@@ -32,6 +32,9 @@ GCCV=15.2.0
 export LC_ALL=POSIX
 export PATH=/usr/bin
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-1}
+# The build runs as root (uid 0 in the user namespace); the GNU configure scripts
+# refuse that unless told it is deliberate (LFS ch. 7 does the same).
+export FORCE_UNSAFE_CONFIGURE=1
 umask 022
 
 # gcc 15 defaults to C23; the older packages are C17 code (see stage2.sh).
@@ -50,7 +53,7 @@ step() {
 	shift
 	# REBUILD_FROM=<step> resumes a development run on a tree that already holds
 	# the earlier steps; CI never sets it.
-	if [ -n "${REBUILD_FROM:-}" ] && [ "$name" != prepare ]; then
+	if [ -n "${REBUILD_FROM:-}" ]; then
 		if [ "$name" = "$REBUILD_FROM" ]; then REBUILD_FROM=; else return 0; fi
 	fi
 	local t=$(now)
@@ -247,7 +250,11 @@ EOF
 		-Dmyhostname=localhost -Dmydomain=.local -Dmyuname=x86_64-seed-linux-gnu \
 		-Dman1dir=none -Dman3dir=none
 	make -j"$JOBS"
-	make DESTDIR="$O" install
+	# install.perl, not install: with man1dir and man3dir "none" the man target
+	# of a DESTDIR install writes one page per module straight into $O (1700
+	# files named Foo::Bar.0), where an install without DESTDIR drops them in
+	# the source directory. seed1 has none of them.
+	make DESTDIR="$O" install.perl
 }
 
 python_() {
@@ -291,6 +298,9 @@ sanity() {
 	test -L "$O/lib64" && test -x "$O/usr/bin/gcc" && test -x "$O/usr/bin/perl"
 	test -z "$(find "$O" -type l -lname "$O/*")"
 	rm -f dummy dummy.c
+	# glibc's native install ran ldconfig into $O; that cache describes the
+	# libraries as they were at that step, not the final tree. seed1 has none.
+	rm -f "$O/etc/ld.so.cache"
 }
 
 step prepare prepare

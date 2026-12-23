@@ -1,0 +1,353 @@
+name: seed2
+
+# seed2 and the fixed point (DESIGN.md, M4). seed1 was built by a cross toolchain
+# the seed0 userland made; this workflow rebuilds the whole of it with its own
+# compiler, so the result no longer depends on how seed1 was made:
+#
+#   seed2      ghcr.io/go-zpkg/seed0:lb-<commit>-seed2
+#              the toolchain (glibc 2.41, binutils 2.41, gcc 15.2.0) and the whole
+#              userland rebuilt from the same pinned sources INSIDE the published
+#              seed1 image (by digest), natively, by seed1/seed2.sh, into an empty
+#              tree: a file the rebuild does not produce is not in seed2.
+#   seed3      ghcr.io/go-zpkg/seed0:lb-<commit>-seed3
+#              the same script run INSIDE the published seed2 image.
+#   fixpoint   not published
+#              the same script run INSIDE the published seed3 image builds seed4,
+#              and seed4 is compared with seed3 entry by entry (layer digest, then
+#              a per-file diff). The job is red on any difference, and names the
+#              paths that differ.
+#
+# The fixed point is seed3 == seed4, not seed2 == seed3: seed2's gcc still links
+# the static glibc objects (crt1.o...) of seed1, which carry seed1's build paths
+# in their debug info; from seed3 on every input was made by the same compiler
+# and the same libc. This is the stage2 == stage3 rule of a GCC bootstrap.
+#
+# seed1 against seed2, and seed2 against seed3, are printed in the logs: they are
+# expected to differ, and the difference is reported, not hidden.
+#
+# Manual only: a publish is a decision, not a side effect of a push.
+# No build job reaches the network: they pull seed1, seed0-sources and
+# seed1-sources by digest or from the signed artifacts.
+
+on:
+  workflow_dispatch:
+    inputs:
+      seed1-digest:
+        description: "the manifest digest (sha256:...) of the published seed1 image to rebuild inside (the native job of seed1.yml printed it)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: seed2-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  LB_COMMIT: 390b0f2633f1fbcf0da8120fae580df6ab81e178
+  # The seed1-sources tag seed1.yml builds from (bumped with seed1/sources.txt).
+  SEED1_SOURCES_TAG: s3
+
+jobs:
+  seed2:
+    runs-on: ubuntu-24.04
+    # Measured on a 32-core host (offload) at JOBS=24; see DESIGN.md (M4). The
+    # 4-core runner is 2 to 3 times slower.
+    timeout-minutes: 300
+    environment: seed-publish
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+      id-token: none
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/lb-setup
+        with:
+          lb-commit: ${{ env.LB_COMMIT }}
+          signing-key: ${{ secrets.ZPKG_SIGNING_KEY }}
+          oci-password: ${{ secrets.GITHUB_TOKEN }}
+      - name: pull the seed1 image, by the digest given
+        env:
+          SEED1_DIGEST: ${{ inputs.seed1-digest }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          test -n "$SEED1_DIGEST" &&
+          "$RUNNER_TEMP/seedtool" image pull
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed1
+          --expect-digest "$SEED1_DIGEST"
+          --dir "$RUNNER_TEMP/root"
+          --ref-out "$RUNNER_TEMP/base.ref"
+      - name: pull the published distfile mirror (never upstream)
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" mirror pull --require
+          --ref ghcr.io/go-zpkg/seed0-sources:lb-${{ env.LB_COMMIT }}
+          --lb-dir live-bootstrap --mirror-dir "$RUNNER_TEMP/mirror"
+          --ref-out "$RUNNER_TEMP/mirror.ref"
+      - name: "pull the verified seed1-sources (it must exist, no fetch here)"
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" sources1 pull
+          --ref ghcr.io/go-zpkg/seed1-sources:${{ env.SEED1_SOURCES_TAG }}
+          --dir "$RUNNER_TEMP/sources1" --mirror-dir "$RUNNER_TEMP/mirror"
+          --ref-out "$RUNNER_TEMP/sources1.ref"
+      - name: mount points in the seed1 root
+        run: >
+          mkdir -p "$RUNNER_TEMP/root/in/mirror" "$RUNNER_TEMP/root/in/s1src"
+          && touch "$RUNNER_TEMP/root/in/seed2.sh"
+      - name: rebuild the toolchain and the userland, native, offline, under bwrap
+        # seed1 is the root: only the toolchain it holds is visible. The result is
+        # /out in that root.
+        run: >
+          bwrap --bind "$RUNNER_TEMP/root" /
+          --ro-bind "$RUNNER_TEMP/mirror" /in/mirror
+          --ro-bind "$RUNNER_TEMP/sources1" /in/s1src
+          --ro-bind seed1/seed2.sh /in/seed2.sh
+          --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0
+          --clearenv --setenv HOME /root --setenv JOBS "$(nproc)"
+          /usr/bin/bash /in/seed2.sh
+      - name: disk used by the build (measurement, printed in the log)
+        run: >
+          df -h "$RUNNER_TEMP" && du -sh "$RUNNER_TEMP/root" "$RUNNER_TEMP/root/out"
+      - name: write the provenance predicate
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: >
+          "$RUNNER_TEMP/seedtool" provenance
+          --lb-dir live-bootstrap --lb-commit ${{ env.LB_COMMIT }}
+          --submodule-status "$RUNNER_TEMP/submodules.txt"
+          --mirror-dir "$RUNNER_TEMP/mirror"
+          --mirror-ref-file "$RUNNER_TEMP/mirror.ref"
+          --base-ref-file "$RUNNER_TEMP/base.ref"
+          --sources1-ref-file "$RUNNER_TEMP/sources1.ref"
+          --pass seed2 --cores "$(nproc)"
+          --command "bwrap --bind <seed1 rootfs> / --ro-bind <mirror> /in/mirror --ro-bind <seed1-sources> /in/s1src --ro-bind seed1/seed2.sh /in/seed2.sh --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0 --clearenv --setenv HOME /root --setenv JOBS $(nproc) /usr/bin/bash /in/seed2.sh"
+          --workflow-commit "${{ github.sha }}"
+          --run-url "$RUN_URL"
+          --workflow-ref "$WORKFLOW_REF"
+          --runner-image "ubuntu-24.04 ${ImageVersion}"
+          --out "$RUNNER_TEMP/predicate.json"
+      - name: publish the seed2 image (/out is the root of the image)
+        id: publish
+        env:
+          SIGNING_KEY: ${{ secrets.ZPKG_SIGNING_KEY }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" publish
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed2
+          --dir "$RUNNER_TEMP/root/out"
+          --predicate "$RUNNER_TEMP/predicate.json"
+          --digest-out "$GITHUB_OUTPUT"
+      - name: "seed1 against seed2 (informative: another compiler built them)"
+        # The expected differences are printed, not hidden; this step never
+        # fails the job, the fixpoint job is the verdict.
+        continue-on-error: true
+        env:
+          SEED1_DIGEST: ${{ inputs.seed1-digest }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" verify-repro
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed1
+          --expect-digest "$SEED1_DIGEST"
+          --dir "$RUNNER_TEMP/root/out" --max-diffs 400
+
+  # seed3: seed2 rebuilt inside the PUBLISHED seed2, by the same script, on a
+  # runner of its own. Published, so the fixpoint job can compare against it by
+  # digest.
+  seed3:
+    needs: seed2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    environment: seed-publish
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+      id-token: none
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/lb-setup
+        with:
+          lb-commit: ${{ env.LB_COMMIT }}
+          signing-key: ${{ secrets.ZPKG_SIGNING_KEY }}
+          oci-password: ${{ secrets.GITHUB_TOKEN }}
+      - name: pull the published seed2 image, by digest
+        env:
+          SEED2_DIGEST: ${{ needs.seed2.outputs.digest }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          test -n "$SEED2_DIGEST" &&
+          "$RUNNER_TEMP/seedtool" image pull
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed2
+          --expect-digest "$SEED2_DIGEST"
+          --dir "$RUNNER_TEMP/root"
+          --ref-out "$RUNNER_TEMP/base.ref"
+      - name: pull the published distfile mirror (never upstream)
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" mirror pull --require
+          --ref ghcr.io/go-zpkg/seed0-sources:lb-${{ env.LB_COMMIT }}
+          --lb-dir live-bootstrap --mirror-dir "$RUNNER_TEMP/mirror"
+          --ref-out "$RUNNER_TEMP/mirror.ref"
+      - name: "pull the verified seed1-sources (it must exist, no fetch here)"
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" sources1 pull
+          --ref ghcr.io/go-zpkg/seed1-sources:${{ env.SEED1_SOURCES_TAG }}
+          --dir "$RUNNER_TEMP/sources1" --mirror-dir "$RUNNER_TEMP/mirror"
+          --ref-out "$RUNNER_TEMP/sources1.ref"
+      - name: mount points in the seed2 root
+        run: >
+          mkdir -p "$RUNNER_TEMP/root/in/mirror" "$RUNNER_TEMP/root/in/s1src"
+          && touch "$RUNNER_TEMP/root/in/seed2.sh"
+      - name: rebuild once more, inside seed2 (this is seed3), offline, under bwrap
+        run: >
+          bwrap --bind "$RUNNER_TEMP/root" /
+          --ro-bind "$RUNNER_TEMP/mirror" /in/mirror
+          --ro-bind "$RUNNER_TEMP/sources1" /in/s1src
+          --ro-bind seed1/seed2.sh /in/seed2.sh
+          --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0
+          --clearenv --setenv HOME /root --setenv JOBS "$(nproc)"
+          /usr/bin/bash /in/seed2.sh
+      - name: write the provenance predicate
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: >
+          "$RUNNER_TEMP/seedtool" provenance
+          --lb-dir live-bootstrap --lb-commit ${{ env.LB_COMMIT }}
+          --submodule-status "$RUNNER_TEMP/submodules.txt"
+          --mirror-dir "$RUNNER_TEMP/mirror"
+          --mirror-ref-file "$RUNNER_TEMP/mirror.ref"
+          --base-ref-file "$RUNNER_TEMP/base.ref"
+          --sources1-ref-file "$RUNNER_TEMP/sources1.ref"
+          --pass seed3 --cores "$(nproc)"
+          --command "bwrap --bind <seed2 rootfs> / --ro-bind <mirror> /in/mirror --ro-bind <seed1-sources> /in/s1src --ro-bind seed1/seed2.sh /in/seed2.sh --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0 --clearenv --setenv HOME /root --setenv JOBS $(nproc) /usr/bin/bash /in/seed2.sh"
+          --workflow-commit "${{ github.sha }}"
+          --run-url "$RUN_URL"
+          --workflow-ref "$WORKFLOW_REF"
+          --runner-image "ubuntu-24.04 ${ImageVersion}"
+          --out "$RUNNER_TEMP/predicate.json"
+      - name: publish the seed3 image (/out is the root of the image)
+        id: publish
+        env:
+          SIGNING_KEY: ${{ secrets.ZPKG_SIGNING_KEY }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" publish
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed3
+          --dir "$RUNNER_TEMP/root/out"
+          --predicate "$RUNNER_TEMP/predicate.json"
+          --digest-out "$GITHUB_OUTPUT"
+      - name: "seed2 against seed3 (informative: seed2 still links seed1's libc objects)"
+        # Expected to differ (DESIGN.md, M4: the cause found is the build path
+        # in seed1's libc objects' debug info); printed, never hidden. It never
+        # fails the job: the fixpoint job is the verdict.
+        continue-on-error: true
+        env:
+          SEED2_DIGEST: ${{ needs.seed2.outputs.digest }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" verify-repro
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed2
+          --expect-digest "$SEED2_DIGEST"
+          --dir "$RUNNER_TEMP/root/out" --max-diffs 400
+
+  # fixpoint: seed4 is seed3 rebuilt inside the PUBLISHED seed3, by the same
+  # script, and must be bit-identical to seed3 (the layer digest, and every
+  # entry). Red on any difference, naming the paths. Runs on a runner of its
+  # own; nothing is published and no signing key is available.
+  fixpoint:
+    needs: seed3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: read
+      id-token: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/lb-setup
+        with:
+          lb-commit: ${{ env.LB_COMMIT }}
+          signing-key: ""
+          oci-password: ${{ secrets.GITHUB_TOKEN }}
+      - name: pull the published seed3 image, by digest
+        env:
+          SEED3_DIGEST: ${{ needs.seed3.outputs.digest }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          test -n "$SEED3_DIGEST" &&
+          "$RUNNER_TEMP/seedtool" image pull
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed3
+          --expect-digest "$SEED3_DIGEST"
+          --dir "$RUNNER_TEMP/root"
+      - name: pull the published distfile mirror (never upstream)
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" mirror pull --require
+          --ref ghcr.io/go-zpkg/seed0-sources:lb-${{ env.LB_COMMIT }}
+          --lb-dir live-bootstrap --mirror-dir "$RUNNER_TEMP/mirror"
+      - name: "pull the verified seed1-sources (it must exist, no fetch here)"
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" sources1 pull
+          --ref ghcr.io/go-zpkg/seed1-sources:${{ env.SEED1_SOURCES_TAG }}
+          --dir "$RUNNER_TEMP/sources1" --mirror-dir "$RUNNER_TEMP/mirror"
+      - name: mount points in the seed3 root
+        run: >
+          mkdir -p "$RUNNER_TEMP/root/in/mirror" "$RUNNER_TEMP/root/in/s1src"
+          && touch "$RUNNER_TEMP/root/in/seed2.sh"
+      - name: rebuild once more, inside seed3 (this is seed4), offline, under bwrap
+        run: >
+          bwrap --bind "$RUNNER_TEMP/root" /
+          --ro-bind "$RUNNER_TEMP/mirror" /in/mirror
+          --ro-bind "$RUNNER_TEMP/sources1" /in/s1src
+          --ro-bind seed1/seed2.sh /in/seed2.sh
+          --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0
+          --clearenv --setenv HOME /root --setenv JOBS "$(nproc)"
+          /usr/bin/bash /in/seed2.sh
+      - name: seed4 against the published seed3 (red on any difference)
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+          SEED3_DIGEST: ${{ needs.seed3.outputs.digest }}
+        run: >
+          test -n "$SEED3_DIGEST" &&
+          "$RUNNER_TEMP/seedtool" verify-repro
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed3
+          --expect-digest "$SEED3_DIGEST"
+          --dir "$RUNNER_TEMP/root/out" --max-diffs 1000
