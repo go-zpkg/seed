@@ -1,0 +1,145 @@
+#!/usr/bin/bash
+# seed1 `native` (DESIGN.md, M3 plan): the tools a later stage needs that stage2
+# could not cross-build: bzip2, xz, zlib, perl 5.42, Python 3.11.1, bison, gettext
+# and texinfo (LFS chapter 7.7 to 7.11, built with the native gcc 15.2.0 that stage2
+# installed). It runs as root inside bwrap with the stage2 SYSROOT as `/` (the image
+# is published with that sysroot as its root, loader /lib64/ld-linux-x86-64.so.2),
+# no network, and reads only:
+#
+#   /in/mirror   the seed0-sources distfile mirror
+#
+# The tarballs it builds all come from the mirror (checksum-verified by seedtool).
+# Sources and build trees are removed at the end: the layer holds results only.
+set -eu
+
+JOBS=${JOBS:-4}
+N=/nat
+SRC=$N/src
+BLD=$N/build
+
+export LC_ALL=POSIX
+export PATH=/usr/bin
+export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-1}
+# Native, but the old packages predate C23 (gcc 15's default): see stage2.sh.
+export CC="gcc -std=gnu17 -Wno-error=implicit-function-declaration -Wno-error=implicit-int -Wno-error=int-conversion -Wno-error=incompatible-pointer-types"
+umask 022
+
+now() { date +%s; }
+T0=$(now)
+step() {
+	local name=$1
+	shift
+	# NATIVE_FROM=<step> resumes a development run; CI never sets it.
+	if [ -n "${NATIVE_FROM:-}" ] && [ "$name" != prepare ]; then
+		if [ "$name" = "$NATIVE_FROM" ]; then NATIVE_FROM=; else return 0; fi
+	fi
+	local t=$(now)
+	echo "=== $name: start (+$((t - T0))s)"
+	"$@"
+	echo "=== $name: done in $(($(now) - t))s"
+}
+
+unpack() {
+	tar --no-same-owner -xf "/in/mirror/$1" -C "$SRC"
+}
+
+fresh() {
+	rm -rf "$BLD/$1"
+	mkdir -p "$BLD/$1"
+	cd "$BLD/$1"
+}
+
+prepare() {
+	rm -rf "$N"
+	mkdir -p "$SRC" "$BLD"
+}
+
+bzip2_() {
+	unpack bzip2-1.0.8.tar.gz
+	cd "$SRC/bzip2-1.0.8"
+	make -j"$JOBS" CC="$CC"
+	make PREFIX=/usr install
+}
+
+xz_() {
+	unpack xz-5.6.4.tar.bz2
+	fresh xz-5.6.4
+	"$SRC/xz-5.6.4/configure" --prefix=/usr --disable-static --disable-doc
+	make -j"$JOBS"
+	make install
+}
+
+zlib_() {
+	unpack zlib-1.3.1.tar.gz
+	cd "$SRC/zlib-1.3.1"
+	./configure --prefix=/usr
+	make -j"$JOBS"
+	make install
+	rm -f /usr/lib/libz.a
+}
+
+perl_() {
+	unpack perl-5.42.0.tar.xz
+	cd "$SRC/perl-5.42.0"
+	# The identity of the build host (uname, host and domain names, the user) is
+	# written into Config.pm; fixing it keeps the image the same on every runner.
+	sh Configure -des -Dprefix=/usr -Dvendorprefix=/usr -Duseshrplib \
+		-Dcc=gcc -Dcf_by=seed -Dcf_email=seed@localhost -Dperladmin=root \
+		-Dmyhostname=localhost -Dmydomain=.local -Dmyuname=x86_64-seed-linux-gnu \
+		-Dman1dir=none -Dman3dir=none
+	make -j"$JOBS"
+	make install
+}
+
+python_() {
+	unpack Python-3.11.1.tar.xz
+	fresh Python-3.11.1
+	"$SRC/Python-3.11.1/configure" --prefix=/usr --enable-shared --without-ensurepip
+	make -j"$JOBS"
+	make install
+}
+
+gnu() {
+	local name=$1 archive=$2
+	shift 2
+	unpack "$archive"
+	fresh "$name"
+	"$SRC/$name/configure" --prefix=/usr "$@"
+	make -j"$JOBS"
+	make install
+}
+
+bison_() { gnu bison-3.8.2 bison-3.8.2.tar.xz; }
+
+gettext_() {
+	unpack gettext-0.26.tar.xz
+	fresh gettext-0.26
+	"$SRC/gettext-0.26/configure" --disable-shared --disable-nls --disable-java --disable-csharp
+	make -j"$JOBS"
+	cp gettext-tools/src/{msgfmt,msgmerge,xgettext} /usr/bin
+}
+
+texinfo_() { gnu texinfo-7.2 texinfo-7.2.tar.xz; }
+
+sanity() {
+	cd "$N"
+	echo 'int main(void){return 0;}' >t.c
+	gcc t.c -o t
+	./t
+	perl -e 'print "perl ok\n"' | grep -x 'perl ok'
+	python3 -c 'print("python ok")' | grep -x 'python ok'
+	bison --version | grep -F 3.8.2
+	msgfmt --version | grep -F 0.26
+	makeinfo --version | grep -F 7.2
+	xz --version | grep -F 5.6.4
+	echo hi | bzip2 | bzip2 -d | grep -x hi
+	rm -f t t.c
+}
+
+step prepare prepare
+for p in bzip2_ xz_ zlib_ perl_ python_ bison_ gettext_ texinfo_; do
+	step "${p%_}" "$p"
+done
+step sanity sanity
+rm -rf "$N"
+echo "=== native: complete in $(($(now) - T0))s"

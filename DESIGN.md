@@ -122,6 +122,14 @@ findutils 4.2.33 fails in gnulib too), make-4.2.1 needs `CPPFLAGS=-D__alloca=all
 -D__stat=stat`, and gcc 15's C23 defaults need `-std=gnu17` and four
 `-Wno-error` flags for the old bash and for the cross-built userland.
 
+PR 4 is the `native` job (`seed1/native.sh`). It runs with the stage2 sysroot as
+the root of the bwrap, so a tool that is not in seed1 cannot be used by accident
+(the pass3 userland is gone). The sysroot, not the whole image, is what is
+published as `-seed1`. On the 32-core offload host at JOBS=16: 534 s (perl 97 s,
+Python 65 s, bison 31 s, xz 14 s); 2.2 GB. The stage2 `/seed1/tools` (the cross
+toolchain) stays out of that image because only the sysroot is kept; the sysroot
+holds an empty `/tools` and the `x86_64-seed-linux-gnu` directory from the cross build.
+
 ## Not verified by the design review
 
 Guix comparison, Mes aarch64/TinyCC status, hex0 seed size, build times.
