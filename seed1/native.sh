@@ -8,7 +8,7 @@
 #
 #   /in/mirror   the seed0-sources distfile mirror
 #
-# It first rebuilds gcc 15.2.0 natively ("pass 3", /in/toolchain.sh, the recipe
+# After unpacking tools (bzip2 and xz, below) it rebuilds gcc 15.2.0 natively ("pass 3", /in/toolchain.sh, the recipe
 # seed2.sh also sources) with the stage2 compiler: stage2's gcc is cross-built, so
 # its libgcc and libstdc++ were compiled by the stage1 cross compiler; the final
 # compiler's runtime libraries must come from a native build for seed2 == seed3.
@@ -183,6 +183,16 @@ sanity() {
 }
 
 step prepare prepare
+# The stage2 root has tar and gzip but no bzip2 or xz, and gcc's, gmp's and
+# mpfr's tarballs are .xz (xz's own is .bz2). So bzip2, then xz, are built once
+# with the stage2 compiler only to unpack; live-bootstrap orders them the same way
+# (bzip2 before xz before the later gcc). The trees are then thrown away (`clean`):
+# bzip2 builds in its source tree, where make would keep the old objects, and the
+# loop below must rebuild all of them with the pass-3 compiler, since libbz2.a is
+# linked statically into what seed2 builds.
+step bzip2-boot bzip2_
+step xz-boot xz_
+step clean prepare
 step gcc-pass3 gcc3
 for p in bzip2_ xz_ zlib_ perl_ python_ bison_ gettext_ texinfo_; do
 	step "${p%_}" "$p"
