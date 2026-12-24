@@ -1,13 +1,65 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/go-attest/sign"
 	"github.com/go-zpkg/seed/internal/seed"
+	"github.com/google/go-containerregistry/pkg/registry"
 )
+
+func TestExplainDiffPublished(t *testing.T) {
+	p := publishTree(t)
+	out, err := runPinned(t, noEnv, p.pin, "image", "explain-diff", "--ref", p.ref, "--expect-digest", p.digest, "--dir", p.tree)
+	if err != nil || !strings.Contains(out, "0 entries differ") {
+		t.Fatalf("published vs its own tree: %v\n%s", err, out)
+	}
+	changed := t.TempDir()
+	put(t, filepath.Join(changed, "a", "f"), "payload")
+	put(t, filepath.Join(changed, "g"), "changed")
+	out, err = runPinned(t, noEnv, p.pin, "image", "explain-diff", "--ref", p.ref, "--dir", changed)
+	if err == nil || !strings.Contains(out, "UNEXPLAINED g") {
+		t.Errorf("changed tree: %v\n%s", err, out)
+	}
+}
+
+// The registry that answers the listing pass and then fails the second read must
+// give an error, never a verdict.
+func TestExplainDiffPublishedSecondReadFails(t *testing.T) {
+	inner := registry.New()
+	armed := false
+	manifests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if armed && r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/manifests/") {
+			if manifests++; manifests > 1 {
+				http.Error(w, "gone", http.StatusInternalServerError)
+				return
+			}
+		}
+		inner.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	kp, err := sign.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := strings.TrimPrefix(srv.URL, "http://") + "/o/r:t"
+	tree := filepath.Join(t.TempDir(), "tree")
+	put(t, filepath.Join(tree, "f"), "payload")
+	if _, err := runPinned(t, envKey(kp.SecretKeyFile("t")), kp.PublicKeyString(), "publish", "--ref", ref, "--dir", tree); err != nil {
+		t.Fatal(err)
+	}
+	armed = true
+	out, err := runPinned(t, noEnv, kp.PublicKeyString(), "image", "explain-diff", "--ref", ref, "--dir", tree)
+	if err == nil || strings.Contains(out, "verdict:") {
+		t.Errorf("second read failure: %v\n%s", err, out)
+	}
+}
 
 func TestExplainDiffCmd(t *testing.T) {
 	mk := func(name, body string) string {
@@ -40,6 +92,19 @@ func TestExplainDiffCmd(t *testing.T) {
 	out, err = run(t, noEnv, "image", "explain-diff", "--layer-tar", a, "--tar", c)
 	if err == nil || !strings.Contains(out, "UNEXPLAINED b.txt") || !strings.Contains(out, "verdict: UNEXPLAINED") {
 		t.Errorf("different trees: %v\n%s", err, out)
+	}
+
+	// Each stage's own failure is reported, not turned into a verdict.
+	missing := filepath.Join(t.TempDir(), "absent.tar")
+	for name, args := range map[string][]string{
+		"first tree unreadable":  {"image", "explain-diff", "--layer-tar", missing, "--tar", b},
+		"second tree unreadable": {"image", "explain-diff", "--layer-tar", a, "--tar", missing},
+		"empty old prefix":       {"image", "explain-diff", "--layer-tar", a, "--tar", c, "--old-prefix", ""},
+	} {
+		out, err := run(t, noEnv, args...)
+		if err == nil || strings.Contains(out, "verdict:") {
+			t.Errorf("%s: %v\n%s", name, err, out)
+		}
 	}
 
 	for _, args := range [][]string{

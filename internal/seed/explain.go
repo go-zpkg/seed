@@ -261,14 +261,15 @@ func fingerprintELF(data []byte, o ExplainOpts) *fprint {
 // id itself zeroed (what GNU ld --build-id=sha1 writes). Any other id is part of
 // the fingerprint as it is, so two different ids differ.
 func buildIDPart(f *elf.File, s *elf.Section, data []byte) string {
-	b, err := s.Data()
-	if err != nil || len(b) < 12 {
+	// The note as the file holds it, so every offset below is inside data.
+	if s.Offset > uint64(len(data)) || s.FileSize > uint64(len(data))-s.Offset || s.FileSize < 12 {
 		return "unreadable"
 	}
+	b := data[s.Offset : s.Offset+s.FileSize]
 	bo := f.ByteOrder
 	namesz, descsz := uint64(bo.Uint32(b[0:])), uint64(bo.Uint32(b[4:]))
 	descOff := 12 + (namesz+3)&^3
-	if descOff+descsz > uint64(len(b)) || s.Offset+descOff+descsz > uint64(len(data)) {
+	if descOff+descsz > uint64(len(b)) {
 		return "malformed:" + hex.EncodeToString(b)
 	}
 	hdr := hex.EncodeToString(b[:descOff])
