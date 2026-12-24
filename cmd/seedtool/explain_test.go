@@ -35,9 +35,10 @@ func TestExplainDiffPublishedSecondReadFails(t *testing.T) {
 	inner := registry.New()
 	armed := false
 	manifests := 0
+	failAt := 0 // fail every manifest GET from the failAt-th on; 0 = never
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if armed && r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/manifests/") {
-			if manifests++; manifests > 1 {
+			if manifests++; failAt > 0 && manifests >= failAt {
 				http.Error(w, "gone", http.StatusInternalServerError)
 				return
 			}
@@ -56,17 +57,31 @@ func TestExplainDiffPublishedSecondReadFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	armed = true
-	var out string
-	func() {
+	explain := func() (out string, err error) {
 		defer func() {
 			if p := recover(); p != nil {
-				t.Errorf("second read failure panicked: %v", p)
+				t.Errorf("registry failure panicked: %v", p)
 			}
 		}()
-		out, err = runPinned(t, noEnv, kp.PublicKeyString(), "image", "explain-diff", "--ref", ref, "--dir", tree)
-	}()
-	if err == nil || !strings.Contains(err.Error(), "500") || strings.Contains(out, "verdict:") {
-		t.Errorf("second read failure: %v\n%s", err, out)
+		return runPinned(t, noEnv, kp.PublicKeyString(), "image", "explain-diff", "--ref", ref, "--dir", tree)
+	}
+	// An unfaulted run counts the manifest GETs the command makes in all.
+	if out, err := explain(); err != nil || !strings.Contains(out, "0 entries differ") {
+		t.Fatalf("unfaulted run: %v\n%s", err, out)
+	}
+	total := manifests
+	if total < 2 {
+		t.Fatalf("the command made %d manifest GETs, want a listing and a second read", total)
+	}
+	// Failing the k-th GET and every later one, for each k, covers the listing
+	// pass and the second read alike: each must be an error carrying the
+	// registry's status, never a verdict.
+	for k := 1; k <= total; k++ {
+		manifests, failAt = 0, k
+		out, err := explain()
+		if err == nil || !strings.Contains(err.Error(), "500") || strings.Contains(out, "verdict:") {
+			t.Errorf("manifest GET %d of %d failing: %v\n%s", k, total, err, out)
+		}
 	}
 }
 

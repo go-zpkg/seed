@@ -33,12 +33,16 @@ func TestExplainDiffOpenFailures(t *testing.T) {
 	lb, _ := ListTar(bytes.NewReader(b))
 	good := func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(a)), nil }
 	bad := func() (io.ReadCloser, error) { return nil, errors.New("open failed") }
-	if _, err := ExplainDiff(la, lb, bad, good, guardOpts); err == nil {
-		t.Error("first stream that cannot be opened was accepted")
-	}
-	if _, err := ExplainDiff(la, lb, good, bad, guardOpts); err == nil {
-		t.Error("second stream that cannot be opened was accepted")
-	}
+	noPanic(t, "first stream", func() {
+		if _, err := ExplainDiff(la, lb, bad, good, guardOpts); err == nil {
+			t.Error("first stream that cannot be opened was accepted")
+		}
+	})
+	noPanic(t, "second stream", func() {
+		if _, err := ExplainDiff(la, lb, good, bad, guardOpts); err == nil {
+			t.Error("second stream that cannot be opened was accepted")
+		}
+	})
 }
 
 func TestFingerprintTarStreamFailures(t *testing.T) {
