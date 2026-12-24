@@ -17,13 +17,16 @@ name: seed2
 #              a per-file diff). The job is red on any difference, and names the
 #              paths that differ.
 #
-# The fixed point is seed3 == seed4, not seed2 == seed3: seed2's gcc still links
-# the static glibc objects (crt1.o...) of seed1, which carry seed1's build paths
-# in their debug info; from seed3 on every input was made by the same compiler
-# and the same libc. This is the stage2 == stage3 rule of a GCC bootstrap.
+# The fixed point is seed2 == seed3, bit for bit, checked by the seed3 job (red
+# on any difference, naming the paths; `seedtool image explain-diff` classifies
+# differences between trees built under different prefixes). It holds because seed1 carries a native gcc pass 3 (the
+# recipe of seed1/toolchain.sh, which seed2.sh sources too) and seed2.sh builds
+# under seed1's own paths (/seed1): seed2's gcc and the libraries it links were
+# made by the same recipe, in the same paths, as seed3's. seed3 == seed4 (the
+# fixpoint job) is kept as an extra check.
 #
-# seed1 against seed2, and seed2 against seed3, are printed in the logs: they are
-# expected to differ, and the difference is reported, not hidden.
+# seed1 against seed2 is printed in the logs: it is expected to differ (another
+# compiler built it), and the difference is reported, not hidden.
 #
 # Manual only: a publish is a decision, not a side effect of a push.
 # No build job reaches the network: they pull seed1, seed0-sources and
@@ -267,11 +270,9 @@ jobs:
           --dir "$RUNNER_TEMP/root/out"
           --predicate "$RUNNER_TEMP/predicate.json"
           --digest-out "$GITHUB_OUTPUT"
-      - name: "seed2 against seed3 (informative: seed2 still links seed1's libc objects)"
-        # Expected to differ (DESIGN.md, M4: the cause found is the build path
-        # in seed1's libc objects' debug info); printed, never hidden. It never
-        # fails the job: the fixpoint job is the verdict.
-        continue-on-error: true
+      - name: "seed2 against seed3 (the fixed point: red on any difference)"
+        # seed1 carries a native gcc pass 3 and seed2 is built under seed1's own
+        # paths, so seed2 and seed3 must be bit-identical (DESIGN.md, M4).
         env:
           SEED2_DIGEST: ${{ needs.seed2.outputs.digest }}
           OCI_USERNAME: ${{ github.actor }}
@@ -280,17 +281,19 @@ jobs:
           "$RUNNER_TEMP/seedtool" verify-repro
           --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed2
           --expect-digest "$SEED2_DIGEST"
-          --dir "$RUNNER_TEMP/root/out" --max-diffs 400
+          --dir "$RUNNER_TEMP/root/out" --max-diffs 1000
 
   # fixpoint: seed4 is seed3 rebuilt inside the PUBLISHED seed3, by the same
   # script, and must be bit-identical to seed3 (the layer digest, and every
-  # entry). Red on any difference, naming the paths. Runs on a runner of its
-  # own; nothing is published and no signing key is available.
+  # entry). Red on any difference, naming the paths. An extra check beside the
+  # seed2 == seed3 gate of the seed3 job; it runs even when that gate is red
+  # (seed3 is published before the gate). Runs on a runner of its own; nothing
+  # is published and no signing key is available.
   fixpoint:
     needs: seed3
     runs-on: ubuntu-24.04
     timeout-minutes: 300
-    if: github.ref == 'refs/heads/main'
+    if: ${{ !cancelled() && needs.seed3.outputs.digest != '' && github.ref == 'refs/heads/main' }}
     permissions:
       contents: read
       packages: read

@@ -48,6 +48,8 @@ step() {
 	echo "=== $name: start (+$((t - T0))s)"
 	"$@"
 	echo "=== $name: done in $(($(now) - t))s"
+	# NATIVE_TO=<step> stops after it (development only; CI never sets it).
+	if [ "${NATIVE_TO:-}" = "$name" ]; then exit 0; fi
 }
 
 # sortlt: libtool lists the members of an extracted convenience archive in

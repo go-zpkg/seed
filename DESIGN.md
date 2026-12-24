@@ -163,7 +163,38 @@ same script inside seed2 (published, `...-seed3`); seed4 = the same script insid
 seed3, compared with seed3 and never published (job `fixpoint`, red on any
 difference, layer digest then a per-file diff).
 
-Measured finding (offload VM, 32 cores, JOBS=24):
+**Decision (owner, 2026-12-24): the fixed point is seed2 == seed3, bit for bit.**
+The first measure (below, seed1 `sha256:63c7560f83824d7ce2d039bb70a1fd79fd790e644be8efb967027dfc5cd2ca9e`,
+now SUPERSEDED, kept for the record) found seed2 != seed3 in 393 entries, so
+the fixed point was first defined as seed3 == seed4. `explain-diff` then split
+the 393: 354 from seed1's build paths (`/seed1/...` against `/rebuild/...`), and
+39 from seed1's static libgcc/libstdc++ objects, which stage2 had compiled with
+the stage1 CROSS compiler (other headers, no default-pie/ssp, build dir
+`gcc2`). The fix:
+
+- `seed1/native.sh` rebuilds gcc 15.2.0 natively ("pass 3") first, with the
+  stage2 compiler. In a native build the runtime libraries are built by the
+  compiler being bootstrapped (GCC install docs, build.html; host = target =
+  build by default, configure.html), so libgcc and libstdc++ now come from a
+  native build, as LFS ch. 8 does for the final gcc.
+- The recipe is ONE script, `seed1/toolchain.sh`, sourced by `native.sh` and by
+  `seed2.sh`, so seed1's pass 3 and every later stage run the same commands.
+- `seed2.sh` builds under `/seed1` (was `/rebuild`), the paths seed1 was built
+  in, so no stage embeds a path the next does not.
+- `seedtool image explain-diff` stays as the diagnostic (it refuses equal
+  prefixes, so the gate itself is `verify-repro`, which names the paths);
+  seed3 == seed4 stays as an extra check.
+
+Measure of the new chain (offload host, 32 cores shared with other sessions,
+JOBS=24, 1-min load 8 to 23, so the times are not measurements): gcc pass 3 232
+s; seed2 1079 s; seed3 1088 s. Content of seed2 against seed3: 0 entries
+differ on type, size, sha256, link, uid, gid, mtime and mode (a local GNU-tar
+against `verify-repro --dir`; a first run in which the userland libraries
+(bzip2, xz, zlib) were still built by the old cross-built gcc showed 2 entries
+(`libmagic.so.1.0.0`, `_bz2*.so`, 8 bytes each, from the static libbz2), which
+the real order removes). The published digests are in the run that follows.
+
+Superseded first measure (offload VM, 32 cores, JOBS=24):
 
 - seed2 != seed3: 393 entries differ (usr/bin/nl, nm, msgmerge, mv, ... by a
   few bytes). Cause found with `readelf -wi`: seed2's binaries carry

@@ -166,11 +166,15 @@ the published image of the stage before:
   prints seed1 against seed2: they differ (another compiler built them), and
   the report names the paths.
 - `seed3` runs the same script inside seed2 and publishes `...-seed3`.
+  The job is red unless seed3 is bit-identical to seed2 (layer digest, then a
+  per-file diff naming the paths; `seedtool image explain-diff` stays as the
+  diagnostic for trees built under different prefixes).
 - `fixpoint` runs it once more inside seed3 (seed4, not published) and fails
-  unless seed4 is bit-identical to seed3 (layer digest, then a per-file diff).
+  unless seed4 is bit-identical to seed3: an extra check.
 
-The fixed point is seed3 == seed4, not seed2 == seed3: seed2 still links
-seed1's libc objects, whose debug info carries seed1's build path. See
+The fixed point is seed2 == seed3. It holds because seed1 ends with a native
+gcc 15.2.0 pass 3 (`seed1/native.sh`, recipe `seed1/toolchain.sh`, shared with
+`seed1/seed2.sh`) and seed2.sh builds under seed1's own paths (`/seed1`). See
 DESIGN.md (M4) for the measures.
 
 ## Replay it yourself
