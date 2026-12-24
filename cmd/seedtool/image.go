@@ -49,7 +49,7 @@ func imageCmd(getenv func(string) string, pin string) *cobra.Command {
 	fl.StringVar(&refOut, "ref-out", "", "write <repo>@<digest> of the pulled image to this file")
 	_ = pull.MarkFlagRequired("ref")
 	_ = pull.MarkFlagRequired("dir")
-	m.AddCommand(pull)
+	m.AddCommand(pull, explainDiffCmd(getenv, pin))
 	return m
 }
 
