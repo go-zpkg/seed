@@ -19,8 +19,9 @@ name: seed1
 #                  native binutils and gcc 15.2.0 pass 2, by seed1/stage2.sh.
 #   native         ghcr.io/go-zpkg/seed0:lb-<commit>-seed1
 #                  the seed1 root: the stage2 sysroot alone (merged-usr, glibc
-#                  2.41, gcc 15.2.0) plus native perl, Python 3.11.1, bison,
-#                  gettext and texinfo, by seed1/native.sh, with no pass3 userland.
+#                  2.41, gcc 15.2.0) plus a native gcc 15.2.0 pass 3 (the recipe
+#                  of seed1/toolchain.sh), native perl, Python 3.11.1, bison,
+#                  gettext and texinfo, by seed1/native.sh.
 #
 # Manual only: a publish is a decision, not a side effect of a push.
 # No build job reaches the network: they pull this artifact and seed0 by digest.
@@ -363,6 +364,7 @@ jobs:
         run: >
           mkdir -p "$RUNNER_TEMP/root/seed1/sysroot/in/mirror"
           && touch "$RUNNER_TEMP/root/seed1/sysroot/in/native.sh"
+          "$RUNNER_TEMP/root/seed1/sysroot/in/toolchain.sh"
       - name: perl, Python, bison, gettext and texinfo, native, offline, under bwrap
         # The stage2 sysroot is the root: only the toolchain this build made is
         # visible, the pass3 userland is not.
@@ -370,6 +372,7 @@ jobs:
           bwrap --bind "$RUNNER_TEMP/root/seed1/sysroot" /
           --ro-bind "$RUNNER_TEMP/mirror" /in/mirror
           --ro-bind seed1/native.sh /in/native.sh
+          --ro-bind seed1/toolchain.sh /in/toolchain.sh
           --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0
           --clearenv --setenv HOME /root --setenv JOBS "$(nproc)"
           /usr/bin/bash /in/native.sh
@@ -391,7 +394,7 @@ jobs:
           --base-ref-file "$RUNNER_TEMP/base.ref"
           --sources1-ref-file "$RUNNER_TEMP/root/seed1/sources.ref"
           --pass seed1 --cores "$(nproc)"
-          --command "bwrap --bind <stage2 /seed1/sysroot> / --ro-bind <mirror> /in/mirror --ro-bind seed1/native.sh /in/native.sh --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0 --clearenv --setenv HOME /root --setenv JOBS $(nproc) /usr/bin/bash /in/native.sh"
+          --command "bwrap --bind <stage2 /seed1/sysroot> / --ro-bind <mirror> /in/mirror --ro-bind seed1/native.sh /in/native.sh --ro-bind seed1/toolchain.sh /in/toolchain.sh --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0 --clearenv --setenv HOME /root --setenv JOBS $(nproc) /usr/bin/bash /in/native.sh"
           --workflow-commit "${{ github.sha }}"
           --run-url "$RUN_URL"
           --workflow-ref "$WORKFLOW_REF"
@@ -607,11 +610,13 @@ jobs:
         run: >
           mkdir -p "$RUNNER_TEMP/root/seed1/sysroot/in/mirror"
           && touch "$RUNNER_TEMP/root/seed1/sysroot/in/native.sh"
+          "$RUNNER_TEMP/root/seed1/sysroot/in/toolchain.sh"
       - name: perl, Python, bison, gettext and texinfo, native, offline, under bwrap
         run: >
           bwrap --bind "$RUNNER_TEMP/root/seed1/sysroot" /
           --ro-bind "$RUNNER_TEMP/mirror" /in/mirror
           --ro-bind seed1/native.sh /in/native.sh
+          --ro-bind seed1/toolchain.sh /in/toolchain.sh
           --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0
           --clearenv --setenv HOME /root --setenv JOBS "$(nproc)"
           /usr/bin/bash /in/native.sh

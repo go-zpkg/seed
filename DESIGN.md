@@ -137,6 +137,93 @@ Per stage, not only for the final image, so that a difference names its stage.
 The jobs hold no key and no write scope; the verdict is the job conclusion and
 the log (both diffIDs and the first differing entries, 50 by default).
 
+### M4: seed2, seed3 and the fixed point
+
+`seed1/seed2.sh` rebuilds the toolchain (glibc 2.41, binutils 2.41, gcc 15.2.0)
+and the whole userland from the same pinned sources, natively
+(`--build=--host=x86_64-seed-linux-gnu`), INSIDE a published image (it is `/`
+under bwrap, offline, `--clearenv`). Decisions:
+
+- Install with `DESTDIR=/out` into an EMPTY tree. A file the rebuild does not
+  write is not in the result, so nothing leaks from the image it ran in. Two
+  traps found that way and fixed: perl's `make install` writes about 1700
+  `Foo::Bar.0` man pages (seed1 has none: `install.perl` only), and glibc's
+  install runs `ldconfig` into DESTDIR (`etc/ld.so.cache` is removed; seed1
+  has none).
+- gcc is built with `--disable-bootstrap`. The three-stage bootstrap would
+  compare gcc against itself; here the comparison is of the WHOLE image, one
+  rebuild at a time, which covers gcc and costs one gcc build per stage, not
+  three.
+- `REBUILD_FROM=<step>` resumes at a step (iteration only; CI never sets it).
+- Steps are the M3 steps run natively; the duplication with `native.sh` and
+  `stage2.sh` is deliberate for now (those steps gate M3; only native.sh gains pass 3).
+
+Chain: seed2 = seed1 rebuilt inside seed1 (published, `...-seed2`); seed3 = the
+same script inside seed2 (published, `...-seed3`); seed4 = the same script inside
+seed3, compared with seed3 and never published (job `fixpoint`, red on any
+difference, layer digest then a per-file diff).
+
+**Decision (owner, 2026-12-24): the fixed point is seed2 == seed3, bit for bit.**
+The first measure (below, seed1 `sha256:63c7560f83824d7ce2d039bb70a1fd79fd790e644be8efb967027dfc5cd2ca9e`,
+now SUPERSEDED, kept for the record) found seed2 != seed3 in 393 entries, so
+the fixed point was first defined as seed3 == seed4. `explain-diff` then split
+the 393: 354 from seed1's build paths (`/seed1/...` against `/rebuild/...`), and
+39 from seed1's static libgcc/libstdc++ objects, which stage2 had compiled with
+the stage1 CROSS compiler (other headers, no default-pie/ssp, build dir
+`gcc2`). The fix:
+
+- `seed1/native.sh` rebuilds gcc 15.2.0 natively ("pass 3") first, with the
+  stage2 compiler. In a native build the runtime libraries are built by the
+  compiler being bootstrapped (GCC install docs, build.html; host = target =
+  build by default, configure.html), so libgcc and libstdc++ now come from a
+  native build, as LFS ch. 8 does for the final gcc.
+- The recipe is ONE script, `seed1/toolchain.sh`, sourced by `native.sh` and by
+  `seed2.sh`, so seed1's pass 3 and every later stage run the same commands.
+- `seed2.sh` builds under `/seed1` (was `/rebuild`), the paths seed1 was built
+  in, so no stage embeds a path the next does not.
+- `seedtool image explain-diff` stays as the diagnostic (it refuses equal
+  prefixes, so the gate itself is `verify-repro`, which names the paths);
+  seed3 == seed4 stays as an extra check.
+
+Measure of the new chain (offload host, 32 cores shared with other sessions,
+JOBS=24, 1-min load 8 to 23, so the times are not measurements): gcc pass 3 232
+s; seed2 1079 s; seed3 1088 s. Content of seed2 against seed3: 0 entries
+differ on type, size, sha256, link, uid, gid, mtime and mode (a local GNU-tar
+against `verify-repro --dir`; a first run in which the userland libraries
+(bzip2, xz, zlib) were still built by the old cross-built gcc showed 2 entries
+(`libmagic.so.1.0.0`, `_bz2*.so`, 8 bytes each, from the static libbz2), which
+the real order removes). Caveat: this shortcut ran pass 3 over the old seed1
+root, not from a stage2 sysroot (in CI, `gcc-pass3` runs before perl, Python,
+bison and texinfo exist), so that order is untested here; the seed1 and seed2
+runs after the merge are the proof. The published digests follow them.
+
+Superseded first measure (offload VM, 32 cores, JOBS=24):
+
+- seed2 != seed3: 393 entries differ (usr/bin/nl, nm, msgmerge, mv, ... by a
+  few bytes). Cause found with `readelf -wi`: seed2's binaries carry
+  `DW_AT_comp_dir: /seed1/src/glibc-2.41/csu`, from the static glibc objects
+  (crt1.o...) its gcc links FROM SEED1's glibc; in seed3 the same objects come
+  from seed2's glibc and the path is `/rebuild/src/glibc-2.41/csu`, which moves
+  the debug strings. I did not check that all 393 entries have only that cause.
+- seed3 == seed4: IDENTICAL, 16734 entries (the count of the local GNU-tar
+  comparison, which adds the `.` entry; `seedtool` counts 16733 for seed2,
+  16721 for seed1), same layer diffID
+  (`sha256:16222b4e1c9a763dd86d8625872b0252d948b52032c2e580614526fa0860e745`
+  on the VM). So the fixed point is reached at seed3, as in a GCC bootstrap
+  where stage2 == stage3 and stage1 is excluded. The brief said seed2 ==
+  seed3; the measure said otherwise, hence this definition (seed2 is still the
+  published first rebuild).
+- seed1 vs seed2: 805 of 16721/16733 entries differ (binaries built by another
+  compiler); 12 files exist only in seed2: `usr/lib/libcc1.*` and
+  `usr/lib/gcc/x86_64-seed-linux-gnu/15.2.0/plugin/libc{c,p}1plugin.*` (a native
+  gcc builds libcc1, the cross one did not). None exists only in seed1. Reported
+  in the seed2 job log, not hidden.
+- Wall time: seed2 1605 s, seed3 1717 s, seed4 1708 s (32 cores, JOBS=24,
+  1-min load 3 to 5 at the start and end of runs, about 17 during gcc of the
+  first seed2 run). Build tree about 2.2 GB, each image tar about 2.3 GB. A
+  4-core runner is expected to be 2 to 3 times slower; the jobs have a 300 min
+  timeout.
+
 ## Not verified by the design review
 
 Guix comparison, Mes aarch64/TinyCC status, hex0 seed size, build times.
