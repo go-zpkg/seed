@@ -185,17 +185,21 @@ the stage1 CROSS compiler (other headers, no default-pie/ssp, build dir
   prefixes, so the gate itself is `verify-repro`, which names the paths);
   seed3 == seed4 stays as an extra check.
 
-Measure of the new chain (offload host, 32 cores shared with other sessions,
-JOBS=24, 1-min load 8 to 23, so the times are not measurements): gcc pass 3 232
-s; seed2 1079 s; seed3 1088 s. Content of seed2 against seed3: 0 entries
-differ on type, size, sha256, link, uid, gid, mtime and mode (a local GNU-tar
-against `verify-repro --dir`; a first run in which the userland libraries
-(bzip2, xz, zlib) were still built by the old cross-built gcc showed 2 entries
-(`libmagic.so.1.0.0`, `_bz2*.so`, 8 bytes each, from the static libbz2), which
-the real order removes). Caveat: this shortcut ran pass 3 over the old seed1
-root, not from a stage2 sysroot (in CI, `gcc-pass3` runs before perl, Python,
-bison and texinfo exist), so that order is untested here; the seed1 and seed2
-runs after the merge are the proof. The published digests follow them.
+The first CI run of that order failed at `gcc-pass3`: the stage2 root has tar
+and gzip but no bzip2 or xz, and the gcc, gmp and mpfr tarballs are `.xz`
+(xz's own is `.bz2`). `native.sh` therefore builds bzip2 then xz once with the
+stage2 compiler, only to unpack, removes the trees, and builds both again with
+the pass-3 compiler in the userland loop (live-bootstrap also has bzip2 and xz
+before the later gcc, `steps/manifest`).
+
+Measure in the CI order (offload host, 32 cores shared with other sessions,
+JOBS=24, so the times are not measurements): `native.sh` from the published
+stage2 image `sha256:ac47eccdd8e9961217c1dbff0a34608a7bc3f7fe55f952116e142353873c7da3`
+1067 s (gcc pass 3 378 s); `seed2.sh` inside it 1846 s; `seed2.sh` inside that
+result 1918 s. seed2 against seed3: IDENTICAL, 16734 entries (`verify-repro`
+of two GNU tars with `--hard-dereference --mtime=@0`). This was a local run of
+unpublished trees; the published digests follow the seed1 and seed2 runs after
+the merge.
 
 Superseded first measure (offload VM, 32 cores, JOBS=24):
 
