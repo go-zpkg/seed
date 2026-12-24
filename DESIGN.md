@@ -156,7 +156,7 @@ under bwrap, offline, `--clearenv`). Decisions:
   three.
 - `REBUILD_FROM=<step>` resumes at a step (iteration only; CI never sets it).
 - Steps are the M3 steps run natively; the duplication with `native.sh` and
-  `stage2.sh` is deliberate for now (those jobs are unchanged and gate M3).
+  `stage2.sh` is deliberate for now (those steps gate M3; only native.sh gains pass 3).
 
 Chain: seed2 = seed1 rebuilt inside seed1 (published, `...-seed2`); seed3 = the
 same script inside seed2 (published, `...-seed3`); seed4 = the same script inside
@@ -192,7 +192,10 @@ differ on type, size, sha256, link, uid, gid, mtime and mode (a local GNU-tar
 against `verify-repro --dir`; a first run in which the userland libraries
 (bzip2, xz, zlib) were still built by the old cross-built gcc showed 2 entries
 (`libmagic.so.1.0.0`, `_bz2*.so`, 8 bytes each, from the static libbz2), which
-the real order removes). The published digests are in the run that follows.
+the real order removes). Caveat: this shortcut ran pass 3 over the old seed1
+root, not from a stage2 sysroot (in CI, `gcc-pass3` runs before perl, Python,
+bison and texinfo exist), so that order is untested here; the seed1 and seed2
+runs after the merge are the proof. The published digests follow them.
 
 Superseded first measure (offload VM, 32 cores, JOBS=24):
 

@@ -20,7 +20,8 @@
 #
 # The recipes are those of cross.sh, stage2.sh and native.sh with the cross
 # machinery removed (host = build = target). That duplication is deliberate: the
-# M3 scripts are part of the published seed1 provenance and are not edited.
+# M3 scripts are part of the published seed1 provenance (native.sh only gains the
+# shared gcc pass 3 from toolchain.sh).
 set -eu
 
 JOBS=${JOBS:-4}

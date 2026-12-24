@@ -158,7 +158,7 @@ jobs:
           --digest-out "$GITHUB_OUTPUT"
       - name: "seed1 against seed2 (informative: another compiler built them)"
         # The expected differences are printed, not hidden; this step never
-        # fails the job, the fixpoint job is the verdict.
+        # fails the job, the seed3 job's gate is the verdict.
         continue-on-error: true
         env:
           SEED1_DIGEST: ${{ inputs.seed1-digest }}
