@@ -186,3 +186,56 @@ func TestExplainSecondTreeStillEmbedsPrefix(t *testing.T) {
 		t.Errorf("%+v", ex)
 	}
 }
+
+// Every case of classify is held on its own: each fprint pair is otherwise
+// consistent with an explained difference, so dropping the one case under test
+// would turn the refusal into a class.
+func TestClassifyEveryCase(t *testing.T) {
+	fp := func(kind string, hits int) *fprint {
+		return &fprint{kind: kind, parts: map[string]string{"p": "v"}, hits: hits}
+	}
+	withErr := func(kind string) *fprint {
+		f := fp(kind, 1)
+		f.err = errors.New("boom")
+		return f
+	}
+	cases := []struct {
+		name         string
+		a, b         *fprint
+		class, whyIn string
+	}{
+		{"first missing", nil, fp("elf", 0), "", "not found in a tar stream"},
+		{"second missing", fp("elf", 1), nil, "", "not found in a tar stream"},
+		{"first error", withErr("elf"), fp("elf", 0), "", "first tree: boom"},
+		{"second error", fp("elf", 1), withErr("elf"), "", "second tree: boom"},
+		{"kind differs", fp("elf", 1), fp("text", 0), "", "first is elf, second is text"},
+		{"binary", fp("binary", 1), fp("binary", 0), "", "non-ELF binary"},
+		{"no old prefix", fp("elf", 0), fp("elf", 0), "", "never embeds the old prefix"},
+		{"prefix survives", fp("elf", 1), fp("elf", 1), "", "still embeds the old prefix"},
+		{"elf explained", fp("elf", 1), fp("elf", 0), ClassELFDebugPaths, ""},
+		{"text explained", fp("text", 1), fp("text", 0), ClassTextPathArgs, ""},
+	}
+	for _, c := range cases {
+		noPanic(t, c.name, func() {
+			class, why := classify(c.a, c.b)
+			if class != c.class || (c.whyIn == "") != (why == "") || !strings.Contains(why, c.whyIn) {
+				t.Errorf("%s: class %q why %q, want class %q why containing %q", c.name, class, why, c.class, c.whyIn)
+			}
+		})
+	}
+	// A part present on one side only, or with another value, is named.
+	a, b := fp("elf", 1), fp("elf", 0)
+	b.parts["q"] = "w"
+	if class, why := classify(a, b); class != "" || !strings.Contains(why, "differs beyond the old prefix in: q") {
+		t.Errorf("extra part: %q %q", class, why)
+	}
+	a, b = fp("elf", 1), fp("elf", 0)
+	a.parts["q"] = "w"
+	if class, why := classify(a, b); class != "" || !strings.Contains(why, "in: q") {
+		t.Errorf("missing part: %q %q", class, why)
+	}
+	b.parts["q"], b.parts["p"] = "x", "other"
+	if _, why := classify(a, b); !strings.Contains(why, "in: p, q") {
+		t.Errorf("changed parts: %q", why)
+	}
+}
