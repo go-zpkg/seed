@@ -21,6 +21,12 @@ func secHdr(b []byte, i int) int {
 }
 
 func TestExplainDiffOpenFailures(t *testing.T) {
+	noPanic(t, "fingerprintTar open", func() {
+		bad := func() (io.ReadCloser, error) { return nil, errors.New("open failed") }
+		if _, err := fingerprintTar(bad, map[string]bool{}, guardOpts); err == nil || err.Error() != "open failed" {
+			t.Errorf("open failure: %v", err)
+		}
+	})
 	a := tarOf(t, tarFile{"f", []byte("x")})
 	b := tarOf(t, tarFile{"f", []byte("y")})
 	la, _ := ListTar(bytes.NewReader(a))
@@ -38,14 +44,19 @@ func TestExplainDiffOpenFailures(t *testing.T) {
 func TestFingerprintTarStreamFailures(t *testing.T) {
 	want := map[string]bool{"f": true}
 	one := tarOf(t, tarFile{"f", bytes.Repeat([]byte("z"), 2000)})
-	for name, stream := range map[string][]byte{
-		"not a tar":      bytes.Repeat([]byte("x"), 1024),
-		"truncated body": one[:512+100],
+	for name, c := range map[string]struct {
+		stream []byte
+		msg    string
+	}{
+		"not a tar":      {bytes.Repeat([]byte("x"), 1024), "tar: "},
+		"truncated body": {one[:512+100], "tar f: "},
 	} {
-		open := func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(stream)), nil }
-		if _, err := fingerprintTar(open, want, guardOpts); err == nil {
-			t.Errorf("%s: accepted", name)
-		}
+		open := func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(c.stream)), nil }
+		noPanic(t, name, func() {
+			if _, err := fingerprintTar(open, want, guardOpts); err == nil || !strings.HasPrefix(err.Error(), c.msg) {
+				t.Errorf("%s: err = %v, want prefix %q", name, err, c.msg)
+			}
+		})
 	}
 	// A stream that fails after the archive's end: its digest check lives there.
 	open := func() (io.ReadCloser, error) {
@@ -89,11 +100,29 @@ func TestFingerprintELFCorrupt(t *testing.T) {
 			want string
 		}{dwarfELF(mut), "dwarf"}
 	}
+	// A debug section whose compression header is invalid: f.DWARF() itself fails.
+	{
+		ab, in, st, ln := debugSections(elfSpec{dir: "/seed1/", text: "code"})
+		_ = in
+		cases["compressed section"] = struct {
+			data []byte
+			want string
+		}{buildELF([]sect{
+			{".text", 1, 6, []byte("code")},
+			{".debug_abbrev", 1, 0, ab}, {".debug_info", 1, 0x800, make([]byte, 24)},
+			{".debug_str", 1, 0x30, st}, {".debug_line", 1, 0, ln}}), "decoding dwarf section info"}
+	}
+	cases["not an ELF"] = struct {
+		data []byte
+		want string
+	}{append([]byte("\x7fELF"), make([]byte, 8)...), "ELF"}
 	for name, c := range cases {
-		fp := fingerprintFile(c.data, guardOpts)
-		if fp.err == nil || !strings.Contains(fp.err.Error(), c.want) {
-			t.Errorf("%s: err = %v, want one naming %q", name, fp.err, c.want)
-		}
+		noPanic(t, name, func() {
+			fp := fingerprintFile(c.data, guardOpts)
+			if fp.err == nil || !strings.Contains(fp.err.Error(), c.want) || strings.Contains(fp.err.Error(), "more than") {
+				t.Errorf("%s: err = %v, want one naming %q", name, fp.err, c.want)
+			}
+		})
 	}
 }
 
@@ -107,7 +136,13 @@ func TestBuildIDPartUnreadableAndMalformed(t *testing.T) {
 	fileWith := func(data []byte) []byte {
 		return buildELF([]sect{{".text", 1, 6, []byte("c")}, {".note.gnu.build-id", 7, 2, data}})
 	}
-	part := func(b []byte) string {
+	part := func(b []byte) (got string) {
+		defer func() {
+			if p := recover(); p != nil {
+				t.Errorf("buildIDPart panicked: %v", p)
+				got = "panic"
+			}
+		}()
 		fp := fingerprintFile(b, guardOpts)
 		if fp.err != nil {
 			t.Fatalf("unexpected error: %v", fp.err)

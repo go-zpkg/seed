@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -55,10 +56,31 @@ func TestExplainDiffPublishedSecondReadFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	armed = true
-	out, err := runPinned(t, noEnv, kp.PublicKeyString(), "image", "explain-diff", "--ref", ref, "--dir", tree)
-	if err == nil || strings.Contains(out, "verdict:") {
+	var out string
+	func() {
+		defer func() {
+			if p := recover(); p != nil {
+				t.Errorf("second read failure panicked: %v", p)
+			}
+		}()
+		out, err = runPinned(t, noEnv, kp.PublicKeyString(), "image", "explain-diff", "--ref", ref, "--dir", tree)
+	}()
+	if err == nil || !strings.Contains(err.Error(), "500") || strings.Contains(out, "verdict:") {
 		t.Errorf("second read failure: %v\n%s", err, out)
 	}
+}
+
+// runNoPanic runs the CLI and turns a panic into a failure that names it, so a
+// missing error check is an assertion, not a crash that happens to be red.
+func runNoPanic(t *testing.T, name string, args ...string) (out string, err error) {
+	t.Helper()
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("panic: %v", p)
+			t.Errorf("%s: panicked: %v", name, p)
+		}
+	}()
+	return run(t, noEnv, args...)
 }
 
 func TestExplainDiffCmd(t *testing.T) {
@@ -101,8 +123,8 @@ func TestExplainDiffCmd(t *testing.T) {
 		"second tree unreadable": {"image", "explain-diff", "--layer-tar", a, "--tar", missing},
 		"empty old prefix":       {"image", "explain-diff", "--layer-tar", a, "--tar", c, "--old-prefix", ""},
 	} {
-		out, err := run(t, noEnv, args...)
-		if err == nil || strings.Contains(out, "verdict:") {
+		out, err := runNoPanic(t, name, args...)
+		if err == nil || !strings.Contains(err.Error(), "absent.tar") && name != "empty old prefix" || strings.Contains(out, "verdict:") {
 			t.Errorf("%s: %v\n%s", name, err, out)
 		}
 	}
