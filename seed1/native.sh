@@ -8,14 +8,25 @@
 #
 #   /in/mirror   the seed0-sources distfile mirror
 #
+# It first rebuilds gcc 15.2.0 natively ("pass 3", /in/toolchain.sh, the recipe
+# seed2.sh also sources) with the stage2 compiler: stage2's gcc is cross-built, so
+# its libgcc and libstdc++ were compiled by the stage1 cross compiler; the final
+# compiler's runtime libraries must come from a native build for seed2 == seed3.
 # The tarballs it builds all come from the mirror (checksum-verified by seedtool).
 # Sources and build trees are removed at the end: the layer holds results only.
 set -eu
 
 JOBS=${JOBS:-4}
-N=/nat
+# The same paths as seed2.sh (/seed1/src, /seed1/build): they are written into the
+# debug info of the compiler's libraries, which seed2 links statically.
+N=/seed1
 SRC=$N/src
 BLD=$N/build
+TGT=x86_64-seed-linux-gnu
+GCCV=15.2.0
+DEST=
+# shellcheck source=toolchain.sh
+. /in/toolchain.sh
 
 export LC_ALL=POSIX
 export PATH=/usr/bin
@@ -66,6 +77,16 @@ prepare() {
 	rm -rf "$N"
 	mkdir -p "$SRC" "$BLD"
 }
+
+# gcc pass 3 (M4): a NATIVE build of gcc 15.2.0 by the pass-2 compiler, by the
+# recipe seed2.sh runs too (toolchain.sh), installed over pass 2. Pass 2 is a cross
+# build, whose libgcc and libstdc++ were compiled by the stage-1 cross compiler;
+# this pass compiles them with the compiler just built, as seed2 will. It runs
+# with the default compiler, not the gnu17 CC the old packages need.
+gcc3() { (
+	unset CC
+	toolchain_gcc
+); }
 
 bzip2_() {
 	unpack bzip2-1.0.8.tar.gz
@@ -160,6 +181,7 @@ sanity() {
 }
 
 step prepare prepare
+step gcc-pass3 gcc3
 for p in bzip2_ xz_ zlib_ perl_ python_ bison_ gettext_ texinfo_; do
 	step "${p%_}" "$p"
 done

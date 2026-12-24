@@ -2,19 +2,21 @@
 # seed `rebuild` (DESIGN.md, M4): rebuilds the whole of seed1, toolchain and
 # userland, NATIVELY, from the same pinned sources, into a fresh tree. The same
 # script produces seed2 (inside seed1), seed3 (inside seed2) and seed4 (inside
-# seed3); seed3 and seed4 bit-identical is the fixed point (seed2 still links
-# seed1's libc objects, so it differs from seed3 in debug info paths). It runs as root inside bwrap with the previous seed as
+# seed3); seed2 and seed3 bit-identical is the fixed point (seed3 and seed4 too).
+# seed1 ends with a native gcc pass 3 built by the same recipe (toolchain.sh), in
+# the same paths, so what seed2 links statically from seed1 is what seed3 links
+# from seed2. It runs as root inside bwrap with the previous seed as
 # `/`, no network, and reads only:
 #
 #   /in/mirror   the seed0-sources distfile mirror
 #   /in/s1src    the verified seed1-sources (glibc, linux, coreutils, findutils)
+#   /in/toolchain.sh   the gcc recipe shared with native.sh
 #
 # Everything is installed with DESTDIR=$O into an empty tree, so a file that the
 # rebuild does not produce is absent from the result (nothing is inherited from
 # the previous seed). The layer is $O: the runner
 # publishes `root/out` as the image root. Sources and build trees are removed at
-# the end. The build paths are the same in every stage; what differs between
-# seed2 and seed3 is only what seed1's libc objects bring in.
+# the end. The build paths are the same in every stage, and those of seed1.
 #
 # The recipes are those of cross.sh, stage2.sh and native.sh with the cross
 # machinery removed (host = build = target). That duplication is deliberate: the
@@ -22,12 +24,19 @@
 set -eu
 
 JOBS=${JOBS:-4}
-R=/rebuild
+# The build paths are those of seed1 (/seed1/src, /seed1/build): they are written
+# into the debug info and the libtool files of everything built, and seed1's own
+# libc and libgcc objects, which every binary links, carry them. Using the same
+# paths in every stage is what lets seed2 equal seed3 (the previous /rebuild left
+# 354 debug-path differences).
+R=/seed1
 SRC=$R/src
 BLD=$R/build
 O=/out
 TGT=x86_64-seed-linux-gnu
 GCCV=15.2.0
+# shellcheck source=toolchain.sh
+. /in/toolchain.sh
 
 export LC_ALL=POSIX
 export PATH=/usr/bin
@@ -181,28 +190,9 @@ binutils() {
 	rm -f "$O"/usr/lib/lib{bfd,ctf,ctf-nobfd,opcodes,sframe}.{a,la}
 }
 
+# The recipe is toolchain.sh's, the one seed1's native.sh runs for its gcc pass 3.
 gcc_() {
-	unpack gcc-$GCCV.tar.xz
-	unpack gmp-6.2.1.tar.xz
-	unpack mpfr-4.1.0.tar.xz
-	unpack mpc-1.2.1.tar.gz
-	local g=$SRC/gcc-$GCCV
-	ln -sfn "$SRC/gmp-6.2.1" "$g/gmp"
-	ln -sfn "$SRC/mpfr-4.1.0" "$g/mpfr"
-	ln -sfn "$SRC/mpc-1.2.1" "$g/mpc"
-	# x86_64 libraries go in lib, not lib64 (LFS 6.18).
-	sed -e '/m64=/s/lib64/lib/' -i.orig "$g/gcc/config/i386/t-linux64"
-	fresh gcc
-	# The configuration of gcc pass 2, native; see DESIGN.md (M4) for
-	# --disable-bootstrap.
-	"$g/configure" --build="$TGT" --host="$TGT" --target="$TGT" --prefix=/usr \
-		--enable-default-pie --enable-default-ssp --disable-bootstrap \
-		--disable-nls --disable-multilib --disable-libatomic --disable-libgomp \
-		--disable-libquadmath --disable-libsanitizer --disable-libssp \
-		--disable-libvtv --enable-languages=c,c++
-	make -j"$JOBS"
-	make DESTDIR="$O" install
-	ln -sf gcc "$O/usr/bin/cc"
+	DEST=$O toolchain_gcc
 }
 
 bzip2_() {

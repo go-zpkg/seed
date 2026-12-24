@@ -106,6 +106,7 @@ jobs:
         run: >
           mkdir -p "$RUNNER_TEMP/root/in/mirror" "$RUNNER_TEMP/root/in/s1src"
           && touch "$RUNNER_TEMP/root/in/seed2.sh"
+          "$RUNNER_TEMP/root/in/toolchain.sh"
       - name: rebuild the toolchain and the userland, native, offline, under bwrap
         # seed1 is the root: only the toolchain it holds is visible. The result is
         # /out in that root.
@@ -114,6 +115,7 @@ jobs:
           --ro-bind "$RUNNER_TEMP/mirror" /in/mirror
           --ro-bind "$RUNNER_TEMP/sources1" /in/s1src
           --ro-bind seed1/seed2.sh /in/seed2.sh
+          --ro-bind seed1/toolchain.sh /in/toolchain.sh
           --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0
           --clearenv --setenv HOME /root --setenv JOBS "$(nproc)"
           /usr/bin/bash /in/seed2.sh
@@ -133,7 +135,7 @@ jobs:
           --base-ref-file "$RUNNER_TEMP/base.ref"
           --sources1-ref-file "$RUNNER_TEMP/sources1.ref"
           --pass seed2 --cores "$(nproc)"
-          --command "bwrap --bind <seed1 rootfs> / --ro-bind <mirror> /in/mirror --ro-bind <seed1-sources> /in/s1src --ro-bind seed1/seed2.sh /in/seed2.sh --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0 --clearenv --setenv HOME /root --setenv JOBS $(nproc) /usr/bin/bash /in/seed2.sh"
+          --command "bwrap --bind <seed1 rootfs> / --ro-bind <mirror> /in/mirror --ro-bind <seed1-sources> /in/s1src --ro-bind seed1/seed2.sh /in/seed2.sh --ro-bind seed1/toolchain.sh /in/toolchain.sh --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0 --clearenv --setenv HOME /root --setenv JOBS $(nproc) /usr/bin/bash /in/seed2.sh"
           --workflow-commit "${{ github.sha }}"
           --run-url "$RUN_URL"
           --workflow-ref "$WORKFLOW_REF"
@@ -223,12 +225,14 @@ jobs:
         run: >
           mkdir -p "$RUNNER_TEMP/root/in/mirror" "$RUNNER_TEMP/root/in/s1src"
           && touch "$RUNNER_TEMP/root/in/seed2.sh"
+          "$RUNNER_TEMP/root/in/toolchain.sh"
       - name: rebuild once more, inside seed2 (this is seed3), offline, under bwrap
         run: >
           bwrap --bind "$RUNNER_TEMP/root" /
           --ro-bind "$RUNNER_TEMP/mirror" /in/mirror
           --ro-bind "$RUNNER_TEMP/sources1" /in/s1src
           --ro-bind seed1/seed2.sh /in/seed2.sh
+          --ro-bind seed1/toolchain.sh /in/toolchain.sh
           --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0
           --clearenv --setenv HOME /root --setenv JOBS "$(nproc)"
           /usr/bin/bash /in/seed2.sh
@@ -245,7 +249,7 @@ jobs:
           --base-ref-file "$RUNNER_TEMP/base.ref"
           --sources1-ref-file "$RUNNER_TEMP/sources1.ref"
           --pass seed3 --cores "$(nproc)"
-          --command "bwrap --bind <seed2 rootfs> / --ro-bind <mirror> /in/mirror --ro-bind <seed1-sources> /in/s1src --ro-bind seed1/seed2.sh /in/seed2.sh --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0 --clearenv --setenv HOME /root --setenv JOBS $(nproc) /usr/bin/bash /in/seed2.sh"
+          --command "bwrap --bind <seed2 rootfs> / --ro-bind <mirror> /in/mirror --ro-bind <seed1-sources> /in/s1src --ro-bind seed1/seed2.sh /in/seed2.sh --ro-bind seed1/toolchain.sh /in/toolchain.sh --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0 --clearenv --setenv HOME /root --setenv JOBS $(nproc) /usr/bin/bash /in/seed2.sh"
           --workflow-commit "${{ github.sha }}"
           --run-url "$RUN_URL"
           --workflow-ref "$WORKFLOW_REF"
@@ -331,12 +335,14 @@ jobs:
         run: >
           mkdir -p "$RUNNER_TEMP/root/in/mirror" "$RUNNER_TEMP/root/in/s1src"
           && touch "$RUNNER_TEMP/root/in/seed2.sh"
+          "$RUNNER_TEMP/root/in/toolchain.sh"
       - name: rebuild once more, inside seed3 (this is seed4), offline, under bwrap
         run: >
           bwrap --bind "$RUNNER_TEMP/root" /
           --ro-bind "$RUNNER_TEMP/mirror" /in/mirror
           --ro-bind "$RUNNER_TEMP/sources1" /in/s1src
           --ro-bind seed1/seed2.sh /in/seed2.sh
+          --ro-bind seed1/toolchain.sh /in/toolchain.sh
           --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0
           --clearenv --setenv HOME /root --setenv JOBS "$(nproc)"
           /usr/bin/bash /in/seed2.sh
