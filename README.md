@@ -90,7 +90,9 @@ the extension of its expiry to 2028-11-14, to keys.gentoo.org.
 The `native` job pulls the stage2 image by digest and runs `seed1/native.sh`
 under bwrap with the stage2 sysroot (`/seed1/sysroot`) as `/`: only the
 toolchain this repository built is visible, none of the pass3 userland. It
-builds, with gcc 15.2.0 against glibc 2.41, bzip2 1.0.8, xz 5.6.4, zlib 1.3.1,
+first builds bzip2 and xz with the stage2 compiler, only to unpack the gcc
+tarballs, then rebuilds gcc 15.2.0 natively (pass 3, `seed1/toolchain.sh`).
+With that gcc it builds, against glibc 2.41, bzip2 1.0.8, xz 5.6.4, zlib 1.3.1,
 perl 5.42.0, Python 3.11.1, bison 3.8.2, gettext 0.26 (msgfmt, msgmerge,
 xgettext only, no NLS) and texinfo 7.2, all from the mirror, then checks that
 each runs. The sysroot, a merged-usr x86_64 root with

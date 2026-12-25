@@ -172,8 +172,9 @@ the 393: 354 from seed1's build paths (`/seed1/...` against `/rebuild/...`), and
 the stage1 CROSS compiler (other headers, no default-pie/ssp, build dir
 `gcc2`). The fix:
 
-- `seed1/native.sh` rebuilds gcc 15.2.0 natively ("pass 3") first, with the
-  stage2 compiler. In a native build the runtime libraries are built by the
+- `seed1/native.sh` rebuilds gcc 15.2.0 natively ("pass 3") with the stage2
+  compiler, before the userland (only the bzip2 and xz that unpack it come
+  first). In a native build the runtime libraries are built by the
   compiler being bootstrapped (GCC install docs, build.html; host = target =
   build by default, configure.html), so libgcc and libstdc++ now come from a
   native build, as LFS ch. 8 does for the final gcc.
@@ -198,8 +199,38 @@ stage2 image `sha256:ac47eccdd8e9961217c1dbff0a34608a7bc3f7fe55f952116e142353873
 1067 s (gcc pass 3 378 s); `seed2.sh` inside it 1846 s; `seed2.sh` inside that
 result 1918 s. seed2 against seed3: IDENTICAL, 16734 entries (`verify-repro`
 of two GNU tars with `--hard-dereference --mtime=@0`). This was a local run of
-unpublished trees; the published digests follow the seed1 and seed2 runs after
-the merge.
+unpublished trees; the published images are below.
+
+Published, from main `39f6081d883488e41d94e74969ec931e0fa92c22` (PR #24),
+digests read from the job logs:
+
+| image | digest | workflow run, job |
+|---|---|---|
+| cross (`seed0`) | `sha256:805ebba7d0a6b1dec0fee254389e3965e6b1de883cf59153202c30e9b655dc89` | seed1.yml 51678636386, job 159750024705 |
+| stage2 | `sha256:ac47eccdd8e9961217c1dbff0a34608a7bc3f7fe55f952116e142353873c7da3` | seed1.yml 51678636386, job 159763717174 |
+| seed1 | `sha256:75dffb5f52c1dd745eebe4bc649d2ac0cdf27948e3f8d5eb05e81cb9e1744078` | seed1.yml 51678636386, job 159780652611 |
+| seed2 | `sha256:5a975a68edbe8e597dfbb77ff043b357bc6d45ccb91b2fcad3832c6bb3b8bbf3` | seed2.yml 51754625701, job 159995276988 |
+| seed3 | `sha256:5a975a68edbe8e597dfbb77ff043b357bc6d45ccb91b2fcad3832c6bb3b8bbf3` (the same image as seed2) | seed2.yml 51754625701, job 160009609774 |
+
+**The fixed point is reached on the published images.** seed3 against seed2:
+IDENTICAL, every entry and the layer diffID, 16733 entries, layer
+`sha256:2c5e58b1c0e1f850b2b2345e316293152009c47f21a1a81e478c895f8741bf9c`.
+The extra check agrees: seed4 (job `fixpoint`, 160029674208, not published)
+against seed3 is IDENTICAL, same layer and count. All three jobs of the run
+concluded `success`.
+
+Because seed2 and seed3 are one manifest, they share the `.sig` and `.att`
+tags, and the seed3 publish replaced seed2's attestation (`Publish` rewrites
+`sha256-<digest>.att`). The attestation now reachable for that digest is the
+seed3 one, whose base is the digest itself, not seed1. The link from seed1 is
+recorded in the run above (`SEED1_DIGEST` in the seed2 job log); keeping it in
+the signed provenance is open (go-zpkg/seed#26).
+
+The three repro jobs of the seed1 run passed. The seed1 digest
+`sha256:63c7560f83824d7ce2d039bb70a1fd79fd790e644be8efb967027dfc5cd2ca9e` is
+SUPERSEDED by `75dffb5f...` (never deleted). seed1 against seed2 as published:
+653 entries differ, 16728 against 16733 entries (informative: another compiler
+built seed1).
 
 Superseded first measure (offload VM, 32 cores, JOBS=24):
 
