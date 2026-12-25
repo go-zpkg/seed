@@ -3,6 +3,7 @@ package seed
 import (
 	"archive/tar"
 	"bytes"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -67,6 +68,31 @@ func TestPack1QuotesTheNamesItReports(t *testing.T) {
 		if strings.ContainsAny(err.Error(), "\n\r") {
 			t.Errorf("the error carries a raw newline: %q", err)
 		}
+	}
+	// A name no rule owns reaches the log through the summary.
+	_, err := Pack1With(layer(t, []tent{{name: "usr/bin2/a\n::error title=forged::pwn", body: "x"}}), binRule, toNowhere)
+	if !errors.Is(err, ErrUnclaimed) {
+		t.Fatalf("want the unclaimed refusal, got %v", err)
+	}
+	if strings.ContainsAny(err.Error(), "\n\r") {
+		t.Errorf("the unclaimed error carries a raw newline: %q", err)
+	}
+}
+
+func TestPack1RewritesOnlyGlibcLinkerScripts(t *testing.T) {
+	const script = "/* GNU ld script */\nGROUP ( /usr/lib/x.so )"
+	rules := []Pack1Rule{{Project: "p", Version: "1", Prefixes: []string{"lib"}}}
+	var es []tent
+	for _, n := range []string{"libc.so", "libm.so", "libm.a", "perl5/x.pm", "libz.so"} {
+		es = append(es, tent{name: "usr/lib/" + n, body: script})
+	}
+	rep, err := Pack1With(layer(t, es), rules, toNowhere)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "p:lib/libc.so p:lib/libm.a p:lib/libm.so"
+	if got := strings.Join(rep.Relocate, " "); got != want {
+		t.Errorf("rewritten: %s, want %s", got, want)
 	}
 }
 

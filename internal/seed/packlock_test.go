@@ -24,9 +24,9 @@ func TestPublishPacksLock(t *testing.T) {
 	writePack(t, dir, "gnu.org/gcc", "15.2.0", "a")
 	writePack(t, dir, "gnu.org/bash", "5.2.15", "b")
 	var got []string
-	lock, err := PublishPacks(dir, "linux/x86-64", "oci://r/x", "KEY", "r@sha256:1", func(p PackFile, recipe string) error {
+	lock, err := PublishPacks(dir, "linux/x86-64", "oci://r/x", "KEY", testSource, func(p PackFile, recipe string) error {
 		b, err := os.ReadFile(recipe)
-		if err != nil || !strings.Contains(string(b), "source r@sha256:1") || !strings.Contains(string(b), p.Project) {
+		if err != nil || !strings.Contains(string(b), "source "+testSource) || !strings.Contains(string(b), p.Project) {
 			t.Errorf("recipe %q: %v", b, err)
 		}
 		got = append(got, p.Project)
@@ -57,7 +57,7 @@ func TestPublishPacksNoLockOnFailure(t *testing.T) {
 	dir := t.TempDir()
 	writePack(t, dir, "gnu.org/gcc", "15.2.0", "a")
 	boom := errors.New("boom")
-	lock, err := PublishPacks(dir, "linux/x86-64", "oci://r/x", "K", "s", func(PackFile, string) error { return boom })
+	lock, err := PublishPacks(dir, "linux/x86-64", "oci://r/x", "K", testSource, func(PackFile, string) error { return boom })
 	if lock != nil || !errors.Is(err, boom) {
 		t.Fatalf("lock=%v err=%v", lock, err)
 	}
@@ -69,11 +69,15 @@ func TestPublishPacksRefusesBadLockBeforePublishing(t *testing.T) {
 	writePack(t, dir, "gnu.org/gcc", "15.2.0", "a")
 	n := 0
 	count := func(PackFile, string) error { n++; return nil }
-	if _, err := PublishPacks(dir, "linux/x86-64", "ghcr.io/not-oci", "K", "s", count); err == nil {
+	if _, err := PublishPacks(dir, "linux/x86-64", "ghcr.io/not-oci", "K", testSource, count); err == nil {
 		t.Error("a registry without oci:// was accepted")
 	}
-	if _, err := PublishPacks(dir, "linux/x86-64", "oci://r/x", "", "s", count); err == nil {
+	if _, err := PublishPacks(dir, "linux/x86-64", "oci://r/x", "", testSource, count); err == nil {
 		t.Error("an empty key was accepted")
+	}
+	// a source that would add lines to the recipe publishes nothing.
+	if _, err := PublishPacks(dir, "linux/x86-64", "oci://r/x", "K", "r\ndigest forged@"+dg, count); err == nil {
+		t.Error("a source with a newline was accepted")
 	}
 	if n != 0 {
 		t.Errorf("%d artifact(s) published for a lock that cannot be written", n)
@@ -81,7 +85,7 @@ func TestPublishPacksRefusesBadLockBeforePublishing(t *testing.T) {
 }
 
 func TestWriteLock(t *testing.T) {
-	ok := &PackLock{Version: 1, Registry: "oci://r/x", Key: "K", Artifacts: []PackLockItem{
+	ok := &PackLock{Version: 1, Registry: "oci://r/x", Key: "K", Source: testSource, Artifacts: []PackLockItem{
 		{"p", "1", "linux/x86-64", "sha256:" + strings.Repeat("a", 64)},
 	}}
 	path := filepath.Join(t.TempDir(), "seed.lock")
@@ -125,7 +129,7 @@ func TestListPacksRefusals(t *testing.T) {
 }
 
 func TestPackLockValidate(t *testing.T) {
-	ok := PackLock{Version: 1, Registry: "oci://r/x", Key: "K", Artifacts: []PackLockItem{
+	ok := PackLock{Version: 1, Registry: "oci://r/x", Key: "K", Source: testSource, Artifacts: []PackLockItem{
 		{"p", "1", "linux/x86-64", "sha256:" + strings.Repeat("a", 64)},
 	}}
 	if err := ok.Validate(); err != nil {
@@ -137,6 +141,11 @@ func TestPackLockValidate(t *testing.T) {
 		"scheme":   func(l *PackLock) { l.Registry = "oci://" },
 		"key":      func(l *PackLock) { l.Key = "" },
 		"empty":    func(l *PackLock) { l.Artifacts = nil },
+		"nosource": func(l *PackLock) { l.Source = "" },
+		"tag":      func(l *PackLock) { l.Source = "ghcr.io/o/seed:latest" },
+		"space":    func(l *PackLock) { l.Source = "r x@" + dg },
+		"newline":  func(l *PackLock) { l.Source = "r\n@" + dg },
+		"suffix":   func(l *PackLock) { l.Source = testSource + "\nx" },
 		"digest":   func(l *PackLock) { l.Artifacts[0].Digest = "sha256:abc" },
 		"upper":    func(l *PackLock) { l.Artifacts[0].Digest = "sha256:" + strings.Repeat("A", 64) },
 		"project":  func(l *PackLock) { l.Artifacts[0].Project = "" },

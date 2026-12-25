@@ -8,10 +8,13 @@ import (
 	"testing"
 )
 
-const dg = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+const (
+	dg         = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+	testSource = "r@" + dg
+)
 
 func TestMarshalOrder(t *testing.T) {
-	l := &PackLock{Version: 1, Registry: "oci://r/x", Key: "K", Source: "s", Artifacts: []PackLockItem{
+	l := &PackLock{Version: 1, Registry: "oci://r/x", Key: "K", Source: testSource, Artifacts: []PackLockItem{
 		{"b", "1", "linux/x86-64", dg},
 		{"a", "2", "linux/x86-64", dg},
 		{"a", "1", "linux/x86-64", dg},
@@ -47,7 +50,7 @@ func TestListPacksMissingDir(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), "holds no tarball") {
 		t.Fatalf("a missing directory is a read error, not an empty one: %v", err)
 	}
-	if _, err := PublishPacks(filepath.Join(t.TempDir(), "absent"), "p", "oci://r", "K", "s",
+	if _, err := PublishPacks(filepath.Join(t.TempDir(), "absent"), "p", "oci://r", "K", testSource,
 		func(PackFile, string) error { t.Fatal("published"); return nil }); err == nil || !strings.Contains(err.Error(), "no such file") {
 		t.Fatalf("PublishPacks over a missing directory must fail on the read, got %v", err)
 	}
@@ -108,7 +111,7 @@ func TestPublishPacksRecipeNotWritable(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(dir, "x", "v1.tar.gz.recipe"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	lock, err := PublishPacks(dir, "linux/x86-64", "oci://r/x", "K", "s",
+	lock, err := PublishPacks(dir, "linux/x86-64", "oci://r/x", "K", testSource,
 		func(PackFile, string) error { t.Fatal("published without a recipe"); return nil })
 	if err == nil || lock != nil {
 		t.Fatalf("want a write error and no lock, got %v %v", lock, err)

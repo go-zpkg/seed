@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/go-hamadryad/hamadryad/cobra"
@@ -43,8 +44,13 @@ func pack1Cmd(getenv func(string) string, pin string) *cobra.Command {
 			rep, err := seed.Pack1Staged(p.R, seed.Seed1Rules, out, p.Drain)
 			if err != nil {
 				if rep != nil && unclaimedOut != "" {
-					body := strings.Join(rep.Unclaimed, "\n") + "\n"
-					err = errors.Join(err, os.WriteFile(unclaimedOut, []byte(body), 0o644))
+					// One quoted name per line: the names are not yet verified
+					// and may hold newlines.
+					var body []byte
+					for _, u := range rep.Unclaimed {
+						body = append(strconv.AppendQuote(body, u), '\n')
+					}
+					err = errors.Join(err, os.WriteFile(unclaimedOut, body, 0o644))
 				}
 				return err
 			}

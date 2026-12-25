@@ -253,11 +253,12 @@ func Pack1With(r io.Reader, rules []Pack1Rule, create PackCreator) (*Pack1Report
 		oh.PAXRecords, oh.Xattrs = nil, nil
 		key := rules[owner].Project + "@" + rules[owner].Version
 		if h.Typeflag == tar.TypeReg {
-			// Only a small file under lib/ can be a linker script: that one is
-			// buffered, bounded by maxLinkerScript. Everything else is streamed,
-			// so a layer whose digest is not yet checked cannot make this
-			// process hold a file in memory.
-			if strings.HasPrefix(rel, "lib/") && h.Size <= maxLinkerScript {
+			// Only the linker scripts glibc installs are rewritten, and only when
+			// small: that one is buffered, bounded by maxLinkerScript. Everything
+			// else is streamed, so a layer whose digest is not yet checked cannot
+			// make this process hold a file in memory, and no other file that
+			// merely mentions "GNU ld script" is altered.
+			if linkerScripts[rel] && h.Size <= maxLinkerScript {
 				body, err := io.ReadAll(io.LimitReader(tr, maxLinkerScript+1))
 				if err != nil {
 					return fail(fmt.Errorf("%q: %w", name, err))
@@ -267,8 +268,8 @@ func Pack1With(r io.Reader, rules []Pack1Rule, create PackCreator) (*Pack1Report
 					rep.Relocate = append(rep.Relocate, rules[owner].Project+":"+rel)
 				}
 				oh.Size = int64(len(body))
-				// One check for both: a header that tar refuses leaves the
-				// writer failed, so Write returns that same error.
+				// A refused header is not sticky in archive/tar, so Write runs
+				// only after an accepted one; one check covers both errors.
 				err = s.tw.WriteHeader(&oh)
 				if err == nil {
 					_, err = s.tw.Write(body)
@@ -370,6 +371,8 @@ func layoutOnly(name string, h *tar.Header) bool {
 
 // summarise names the unclaimed paths grouped by their first three components
 // with a count, so a table gap is one line per directory, not one per file.
+// The names come from a layer whose digest is not yet checked, and the message
+// reaches a CI log: they are quoted.
 func summarise(paths []string, limit int) string {
 	counts := map[string]int{}
 	for _, p := range paths {
@@ -390,7 +393,7 @@ func summarise(paths []string, limit int) string {
 			out = append(out, fmt.Sprintf("... and %d more directories", len(keys)-limit))
 			break
 		}
-		out = append(out, fmt.Sprintf("%s (%d)", k, counts[k]))
+		out = append(out, fmt.Sprintf("%q (%d)", k, counts[k]))
 	}
 	return strings.Join(out, "; ")
 }
@@ -398,6 +401,10 @@ func summarise(paths []string, limit int) string {
 // maxLinkerScript bounds what is read as a candidate linker script: glibc's are
 // a few hundred bytes, and a library is never one.
 const maxLinkerScript = 4096
+
+// linkerScripts are the files of glibc that are linker scripts, relative to
+// /usr. Nothing else is rewritten.
+var linkerScripts = map[string]bool{"lib/libc.so": true, "lib/libm.so": true, "lib/libm.a": true}
 
 // RelocateLinkerScript rewrites a glibc linker script (libc.so, libm.so) so
 // that it names its members by file name instead of by absolute path. An

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 
 	"github.com/go-hamadryad/hamadryad/cobra"
@@ -28,6 +29,14 @@ func packsPublishCmd(pin string) *cobra.Command {
 					"--spec-recipe-from", recipe, p.Path)
 				x.Stdout, x.Stderr = cmd.OutOrStdout(), cmd.ErrOrStderr()
 				return x.Run()
+			}
+			// The lock names the pinned key: the artifacts must be signed with it.
+			b, err := os.ReadFile(signKey)
+			if err != nil {
+				return err
+			}
+			if _, err := seed.LoadPinnedKey(string(b), pin); err != nil {
+				return fmt.Errorf("--sign-key: %w", err)
 			}
 			lock, err := seed.PublishPacks(dir, platform, to, pin, source, run)
 			if err != nil {

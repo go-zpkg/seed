@@ -163,6 +163,49 @@ func TestRelocateLinkerScript(t *testing.T) {
 
 // Every rule of the real table names a project and a version, and the
 // versions the sources file pins agree with it.
+// The versions of the pinned sources are written twice, in seed1/sources.txt
+// and in Seed1Rules: a bumped pin must not leave the artifacts mislabelled.
+func TestSeed1RulesFollowThePins(t *testing.T) {
+	f, err := os.Open("../../seed1/sources.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	pins, err := ParsePins(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projects := map[string][]string{
+		"glibc":     {"gnu.org/glibc"},
+		"linux":     {"kernel.org/linux-headers"},
+		"coreutils": {"gnu.org/coreutils"},
+		"findutils": {"gnu.org/findutils"},
+		"gcc":       {"gnu.org/gcc", "gnu.org/gcc/libstdcxx"},
+		"binutils":  {"gnu.org/binutils"},
+	}
+	versions := map[string]string{}
+	for _, r := range Seed1Rules {
+		versions[r.Project] = r.Version
+	}
+	checked := 0
+	for _, s := range pins.Srcs {
+		name, rest, _ := strings.Cut(s.Name, "-")
+		version, _, ok := strings.Cut(rest, ".tar.")
+		if !ok {
+			t.Fatalf("pin %q is not name-version.tar.*", s.Name)
+		}
+		for _, p := range projects[name] {
+			checked++
+			if versions[p] != version {
+				t.Errorf("%s: Seed1Rules has %q, sources.txt pins %q", p, versions[p], version)
+			}
+		}
+	}
+	if checked != 7 {
+		t.Errorf("%d projects checked against the pins, want 7", checked)
+	}
+}
+
 func TestSeed1RulesShape(t *testing.T) {
 	seen := map[string]bool{}
 	for i, r := range Seed1Rules {

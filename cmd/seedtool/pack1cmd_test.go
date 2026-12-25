@@ -132,7 +132,7 @@ func TestPack1CommandRefusals(t *testing.T) {
 		t.Error("unclaimed paths were accepted")
 	}
 	b, err := os.ReadFile(list)
-	if err != nil || !strings.Contains(string(b), "a/f") {
+	if err != nil || !strings.Contains(string(b), `a/f"`+"\n") {
 		t.Errorf("unclaimed list %q %v", b, err)
 	}
 	// Without --unclaimed-out no list is written.
@@ -181,10 +181,33 @@ func TestPublishPacksCommand(t *testing.T) {
 	if err != nil {
 		t.Skip("no false(1)")
 	}
-	_, pin, _ := publishLayerTree(t, []string{"f"}, false)
+	keyFile := func() (path, pin string) {
+		kp, err := sign.Generate()
+		if err != nil {
+			t.Fatal(err)
+		}
+		path = filepath.Join(t.TempDir(), "signing.key")
+		put(t, path, kp.SecretKeyFile("t"))
+		return path, kp.PublicKeyString()
+	}
+	key, pin := keyFile()
+	other, _ := keyFile()
 	src := "ghcr.io/o/seed@sha256:" + strings.Repeat("a", 64)
-	args := func(dir, lock, zpkb string) []string {
-		return []string{"image", "publish-packs", "--dir", dir, "--to", "oci://ghcr.io/o/p", "--sign-key", "k", "--source", src, "--lock-out", lock, "--zpkb", zpkb}
+	argsWith := func(key, dir, lock, zpkb string) []string {
+		return []string{"image", "publish-packs", "--dir", dir, "--to", "oci://ghcr.io/o/p", "--sign-key", key, "--source", src, "--lock-out", lock, "--zpkb", zpkb}
+	}
+	args := func(dir, lock, zpkb string) []string { return argsWith(key, dir, lock, zpkb) }
+	// A key that is not the trusted one, or none at all, publishes nothing: with
+	// a zpkb that fails, reaching it would report a publish error instead.
+	for name, k := range map[string]string{"other": other, "absent": filepath.Join(t.TempDir(), "none")} {
+		l := filepath.Join(t.TempDir(), "seed.lock")
+		_, err := noPanic(t, pin, argsWith(k, packsDir(t), l, no)...)
+		if err == nil || strings.Contains(err.Error(), "publish gnu.org/gcc") {
+			t.Errorf("%s key: err = %v", name, err)
+		}
+		if _, err := os.Stat(l); err == nil {
+			t.Errorf("%s key: a lock was written", name)
+		}
 	}
 	dir := packsDir(t)
 	lock := filepath.Join(t.TempDir(), "seed.lock")

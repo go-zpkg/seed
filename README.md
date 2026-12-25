@@ -187,8 +187,10 @@ takes signed zpkg artifacts. The manual workflow `seed1-packages.yml` (input
   quoted. Output is staged in a hidden
   directory inside `--out` and moved in only on success; `image publish-packs`
   refuses a hidden leftover of a killed run, so nothing unverified is signed.
-- Documentation (`share/doc`, `share/info`, `share/man`, `share/locale`) is
-  dropped on purpose: a build root needs the tools, not their manuals.
+- Documentation and translations (`share/doc`, `share/info`, `share/man`,
+  `share/locale`, `man`) are dropped on purpose: a build root needs the tools,
+  not their manuals. So are `etc/rpc` and `var/db`, glibc's run-time
+  configuration outside the `/usr` prefix the artifacts are relocated to.
 - `seedtool image publish-packs` publishes each tarball with `zpkb publish`,
   signed with the go-zpkg key, into `oci://ghcr.io/go-zpkg/seed1-packages`, and
   writes `seed.lock`: the registry, the trusted public key, the seed1 image

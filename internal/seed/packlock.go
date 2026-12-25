@@ -42,6 +42,10 @@ type PackLockItem struct {
 
 var digestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
+// sourceRE is repo@digest in printable ASCII: the source is written into each
+// recipe file line by line, so a space or a newline would add lines to it.
+var sourceRE = regexp.MustCompile(`^[!-?A-~]+@sha256:[0-9a-f]{64}$`)
+
 // Validate refuses a lock that a consumer could not use unambiguously.
 func (l *PackLock) Validate() error {
 	if l.Version != PackLockVersion {
@@ -52,6 +56,9 @@ func (l *PackLock) Validate() error {
 	}
 	if l.Key == "" {
 		return errors.New("seed.lock names no public key")
+	}
+	if !sourceRE.MatchString(l.Source) {
+		return fmt.Errorf("seed.lock source %q is not repo@sha256:<64 hex>", l.Source)
 	}
 	if len(l.Artifacts) == 0 {
 		return errors.New("seed.lock lists no artifact")
