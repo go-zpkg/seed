@@ -65,7 +65,7 @@ func pack1Cmd(getenv func(string) string, pin string) *cobra.Command {
 				fmt.Fprintf(w, "  %s: %d files, %d bytes\n", k, rep.Files[k], rep.Bytes[k])
 			}
 			for _, r := range rep.Relocate {
-				fmt.Fprintf(w, "  relocated %s\n", r)
+				fmt.Fprintf(w, "  relocated %q\n", r)
 			}
 			return nil
 		},

@@ -73,7 +73,7 @@ type Pack1Report struct {
 	Files    map[string]int
 	Bytes    map[string]int64
 	Dropped  int      // image-layout entries that belong to no package (the / symlinks)
-	Relocate []string // files whose content was rewritten, as project:path
+	Relocate []string // files whose content or symlink target was rewritten, as project:path
 	// Unclaimed is every path no rule owns, set only when Pack1 returns
 	// ErrUnclaimed (the error names them by directory).
 	Unclaimed []string

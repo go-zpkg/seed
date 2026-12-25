@@ -46,6 +46,13 @@ var digestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 // recipe file line by line, so a space or a newline would add lines to it.
 var sourceRE = regexp.MustCompile(`^[!-?A-~]+@sha256:[0-9a-f]{64}$`)
 
+// relPath and marshalIndent are filepath.Rel and json.MarshalIndent; variables
+// only so a test can make them fail, which the arguments used here cannot.
+var (
+	relPath       = filepath.Rel
+	marshalIndent = json.MarshalIndent
+)
+
 // Validate refuses a lock that a consumer could not use unambiguously.
 func (l *PackLock) Validate() error {
 	if l.Version != PackLockVersion {
@@ -97,7 +104,10 @@ func (l *PackLock) Marshal() ([]byte, error) {
 		}
 		return a.Platform < b.Platform
 	})
-	b, _ := json.MarshalIndent(&c, "", "  ") // a struct of strings and ints cannot fail to marshal
+	b, err := marshalIndent(&c, "", "  ")
+	if err != nil {
+		return nil, err
+	}
 	return append(b, '\n'), nil
 }
 
@@ -125,9 +135,10 @@ func ListPacks(dir string) ([]PackFile, error) {
 		if d.IsDir() || strings.HasSuffix(p, ".tar.gz.recipe") {
 			return nil
 		}
-		// WalkDir hands over paths under dir, so Rel cannot fail; were it to, rel
-		// would be empty and refused as not <project>/v<version>.tar.gz below.
-		rel, _ := filepath.Rel(dir, p)
+		rel, err := relPath(dir, p)
+		if err != nil {
+			return err
+		}
 		rel = filepath.ToSlash(rel)
 		i := strings.LastIndex(rel, "/")
 		base := rel[i+1:]
