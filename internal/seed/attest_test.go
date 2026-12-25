@@ -186,7 +186,9 @@ func TestPublishRefusesUnreadableAttestations(t *testing.T) {
 				}
 				return c.fail(r)
 			}})}
-			_, err = Publish(Target{Ref: host + "/o/r:b", Remote: opts}, f, map[string]any{"n": "2"}, key)
+			noPanic(t, c.name, func() {
+				_, err = Publish(Target{Ref: host + "/o/r:b", Remote: opts}, f, map[string]any{"n": "2"}, key)
+			})
 			if err == nil || !strings.Contains(err.Error(), "push attestation") || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("want %q, got %v", c.want, err)
 			}
