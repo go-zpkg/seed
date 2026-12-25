@@ -220,11 +220,18 @@ against seed3 is IDENTICAL, same layer and count. All three jobs of the run
 concluded `success`.
 
 Because seed2 and seed3 are one manifest, they share the `.sig` and `.att`
-tags, and the seed3 publish replaced seed2's attestation (`Publish` rewrites
-`sha256-<digest>.att`). The attestation now reachable for that digest is the
-seed3 one, whose base is the digest itself, not seed1. The link from seed1 is
-recorded in the run above (`SEED1_DIGEST` in the seed2 job log); keeping it in
-the signed provenance is open (go-zpkg/seed#26).
+tags, and in that run the seed3 publish replaced seed2's attestation. The
+attestation reachable for that digest is the seed3 one, whose base is the digest
+itself, not seed1; the link from seed1 is recorded in the run above
+(`SEED1_DIGEST` in the seed2 job log).
+
+Since go-zpkg/seed#26, several attestations coexist on one digest, because a
+fixed point is by definition two passes publishing one image: `Publish` appends
+its statement as a new layer of `sha256-<digest>.att` and keeps the others
+(an identical envelope is kept once; an unreadable manifest fails the publish).
+A registry has no compare-and-swap, so passes that publish one digest must run
+in turn, as the seed2.yml jobs do. seed2's lost statement is not restored until
+that pass is published again.
 
 The three repro jobs of the seed1 run passed. The seed1 digest
 `sha256:63c7560f83824d7ce2d039bb70a1fd79fd790e644be8efb967027dfc5cd2ca9e` is

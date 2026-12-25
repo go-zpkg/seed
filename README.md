@@ -157,6 +157,11 @@ tag `sha256-<digest>.att`. The predicate records the live-bootstrap commit, the
 commit of every submodule, the hash of every `bootstrap-seeds` file, the
 distfile-mirror digest, the run URL and the runner image.
 
+One digest can carry several attestations, one layer of the `.att` manifest
+each, because two passes may publish the same image (the fixed point,
+seed2 == seed3): a publish appends its statement and keeps those already there
+(at most 64).
+
 ### seed2, seed3 and the fixed point (M4)
 
 `.github/workflows/seed2.yml` (manual, `seed1-digest` input) rebuilds seed1's
@@ -262,11 +267,13 @@ RWThxRI20GKw0BWqZHXpqJ/Wo2nX8ntSLIrXIFwK/FKm9F/vSE6Bl+mU
 (`seed.TrustedPublicKey`). The signature artifact is cosign's simple-signing
 layout: the Ed25519 signature is in the `dev.cosignproject.cosign/signature`
 annotation of the `sha256-<digest>.sig` image, over the payload layer. The
-attestation (`.att`, `seed0` only) is a DSSE envelope over
-`DSSEv1 <len(type)> <type> <len(body)> <body>`. Pull the manifests by digest,
-never by tag, and check the digest you pulled against the `subject` of the
-statement. A `seedtool verify` command is not shipped yet; until it is, the
-check is the layout above (Refs #1).
+attestation (`.att`, `seed0` only) holds one DSSE envelope per layer, each
+signed over `DSSEv1 <len(type)> <type> <len(body)> <body>`. Verify each layer on
+its own and ignore one that fails: publishing carries existing layers over
+without checking them, so only a verified signature makes a statement ours.
+Pull the image manifests by digest, never by tag, and check the digest you
+pulled against the `subject` of the statement. A `seedtool verify` command is
+not shipped yet; until it is, the check is the layout above (Refs #1).
 
 The SLSA record is **self-attested**: the workflow holds `id-token: none`, so
 there is no Sigstore or GitHub-issued identity behind `builder.id` or the runner

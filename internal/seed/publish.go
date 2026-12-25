@@ -224,7 +224,8 @@ type Published struct {
 
 // Publish pushes payload (a tar stream in a file) as a one-layer image, then a
 // cosign-style signature and, when predicate is non-nil, a DSSE-signed in-toto
-// attestation. The key is checked first: with none, nothing touches the network.
+// attestation, added beside those the digest already has. The key is checked
+// first: with none, nothing touches the network.
 func Publish(t Target, payloadFile string, predicate map[string]any, keyText string) (Published, error) {
 	kp, err := LoadPinnedKey(keyText, t.PublicKey)
 	if err != nil {
@@ -261,13 +262,16 @@ func Publish(t Target, payloadFile string, predicate map[string]any, keyText str
 
 	// Everything is built before the first request, so a predicate that cannot
 	// be serialised refuses with nothing pushed.
-	var attImg v1.Image
+	var env []byte
 	if predicate != nil {
-		env, err := Envelope(kp, repo.Name(), dg, predicate)
+		env, err = Envelope(kp, repo.Name(), dg, predicate)
 		if err != nil {
 			return Published{}, err
 		}
-		attImg = impossible(mutate.Append(empty.Image, mutate.Addendum{Layer: static.NewLayer(env, types.MediaType(DSSEMediaType))}))
+		// A later publish of this digest could not read it back.
+		if int64(len(env)) > maxAttLayer {
+			return Published{}, fmt.Errorf("attestation of %d bytes exceeds the %d bound", len(env), maxAttLayer)
+		}
 	}
 
 	// The image goes in by digest: the tag, which consumers resolve, moves only
@@ -290,9 +294,9 @@ func Publish(t Target, payloadFile string, predicate map[string]any, keyText str
 	}
 	out.SignatureRef = sigTag.String()
 
-	if attImg != nil {
+	if env != nil {
 		attTag := repo.Tag(strings.Replace(dg.String(), ":", "-", 1) + ".att")
-		if err := remote.Write(attTag, attImg, t.Remote...); err != nil {
+		if err := appendAttestation(attTag, env, t.Remote); err != nil {
 			return Published{}, fmt.Errorf("push attestation: %w", err)
 		}
 		out.AttestRef = attTag.String()
