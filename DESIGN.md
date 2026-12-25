@@ -148,8 +148,9 @@ setuid/setgid mode, a duplicate name, an entry below a symlink, a `..` after a
 name in a symlink target, a bound exceeded (entries, names, per-entry and
 total bytes, for every entry), or a rule that claims nothing is a refusal, not a
 skip. Extended attributes are dropped. Output is staged and promoted only on
-success; `ListPacks` refuses a hidden leftover of a killed run. Only absolute-prefix linker scripts (`GNU ld script`) are rewritten,
-to be relative to the artifact. Documentation, man, info and locale trees are
+success; `ListPacks` refuses a hidden leftover of a killed run. Of the linker scripts (`GNU ld script`), only the three glibc
+installs (`lib/libc.so`, `lib/libm.so`, `lib/libm.a`) have their absolute
+paths rewritten, to be relative to the artifact. Documentation, man, info and locale trees are
 dropped on purpose: they are not build inputs. `seedtool image publish-packs` then
 signs and publishes each tarball with `zpkb publish` to
 `oci://ghcr.io/go-zpkg/seed1-packages` and writes `seed.lock`:
