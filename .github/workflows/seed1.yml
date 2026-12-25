@@ -50,7 +50,7 @@ env:
 
 jobs:
   seed1-sources:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     environment: seed-publish
     if: github.ref == 'refs/heads/main'
@@ -105,7 +105,7 @@ jobs:
 
   cross:
     needs: seed1-sources
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # Measured on the GitHub runner (4 cores), run 51212831482: the job took 27
     # min (setup and pulls 4, build 19m41s = gcc pass 1 13 min, glibc 5 min,
     # binutils 1 min; publish 3m20s); run 51228373359 took 45m (build 35m19s).
@@ -212,7 +212,7 @@ jobs:
 
   stage2:
     needs: cross
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # Measured on a 32-core host (offload): 20 min, of which gcc pass 2 8 min.
     # The cross build took 19 to 35 min on the 4-core runner against 11 min on
     # that host (1.8 to 3.2x), so about 64 min is expected here; allow 120.
@@ -318,7 +318,7 @@ jobs:
 
   native:
     needs: stage2
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # Measured on a 32-core host (offload) at JOBS=24, with the gcc pass 3: 18
     # min (gcc pass 3 378 s, gettext 306 s, perl 109 s). The cross build took
     # 1.8 to 3.2x that host's time on the 4-core runner, so about 57 min is
@@ -423,7 +423,7 @@ jobs:
   # before it, so a difference is attributed to the stage that made it.
   repro-cross:
     needs: [cross, stage2, native]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 90
     if: github.ref == 'refs/heads/main'
     permissions:
@@ -498,7 +498,7 @@ jobs:
 
   repro-stage2:
     needs: [cross, stage2, native]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 120
     if: github.ref == 'refs/heads/main'
     permissions:
@@ -573,7 +573,7 @@ jobs:
 
   repro-native:
     needs: [cross, stage2, native]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # As the native job above.
     timeout-minutes: 150
     if: github.ref == 'refs/heads/main'

@@ -54,7 +54,7 @@ env:
 
 jobs:
   seed2:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # Measured on a 32-core host (offload) at JOBS=24; see DESIGN.md (M4). The
     # 4-core runner is 2 to 3 times slower.
     timeout-minutes: 300
@@ -175,7 +175,7 @@ jobs:
   # digest.
   seed3:
     needs: seed2
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 300
     environment: seed-publish
     if: github.ref == 'refs/heads/main'
@@ -291,7 +291,7 @@ jobs:
   # is published and no signing key is available.
   fixpoint:
     needs: seed3
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 300
     if: ${{ !cancelled() && needs.seed3.outputs.digest != '' && github.ref == 'refs/heads/main' }}
     permissions:
