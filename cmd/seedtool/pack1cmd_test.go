@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -105,7 +107,7 @@ func TestPack1Command(t *testing.T) {
 func TestPack1CommandRefusesAMissingProject(t *testing.T) {
 	ref, pin, digest := publishLayerTree(t, []string{"usr/share/doc/x/f"}, false)
 	out := filepath.Join(t.TempDir(), "out")
-	_, err := runPinned(t, noEnv, pin, "image", "pack1", "--ref", ref, "--expect-digest", digest, "--out", out)
+	_, err := noPanic(t, pin, "image", "pack1", "--ref", ref, "--expect-digest", digest, "--out", out)
 	if err == nil || !strings.Contains(err.Error(), "claim nothing") {
 		t.Fatalf("want the empty-rule refusal, got %v", err)
 	}
@@ -128,7 +130,7 @@ func TestPack1CommandRefusals(t *testing.T) {
 	}
 	// Unclaimed paths refuse the run and are written to --unclaimed-out.
 	list := filepath.Join(t.TempDir(), "unclaimed")
-	if _, err := runPinned(t, noEnv, pin, "image", "pack1", "--ref", ref, "--expect-digest", digest, "--out", filepath.Join(t.TempDir(), "o"), "--unclaimed-out", list); err == nil {
+	if _, err := noPanic(t, pin, "image", "pack1", "--ref", ref, "--expect-digest", digest, "--out", filepath.Join(t.TempDir(), "o"), "--unclaimed-out", list); err == nil {
 		t.Error("unclaimed paths were accepted")
 	}
 	b, err := os.ReadFile(list)
@@ -136,12 +138,12 @@ func TestPack1CommandRefusals(t *testing.T) {
 		t.Errorf("unclaimed list %q %v", b, err)
 	}
 	// Without --unclaimed-out no list is written.
-	if _, err := runPinned(t, noEnv, pin, "image", "pack1", "--ref", ref, "--expect-digest", digest, "--out", filepath.Join(t.TempDir(), "o")); err == nil {
+	if _, err := noPanic(t, pin, "image", "pack1", "--ref", ref, "--expect-digest", digest, "--out", filepath.Join(t.TempDir(), "o")); err == nil {
 		t.Error("unclaimed paths were accepted without a list file")
 	}
 	// An unwritable --unclaimed-out adds its own error to the refusal.
 	bad := filepath.Join(t.TempDir(), "no", "such", "dir", "l")
-	_, err = runPinned(t, noEnv, pin, "image", "pack1", "--ref", ref, "--expect-digest", digest, "--out", filepath.Join(t.TempDir(), "o"), "--unclaimed-out", bad)
+	_, err = noPanic(t, pin, "image", "pack1", "--ref", ref, "--expect-digest", digest, "--out", filepath.Join(t.TempDir(), "o"), "--unclaimed-out", bad)
 	if err == nil || !strings.Contains(err.Error(), "no such") {
 		t.Errorf("unwritable --unclaimed-out not reported: %v", err)
 	}
@@ -150,7 +152,7 @@ func TestPack1CommandRefusals(t *testing.T) {
 func TestPack1CommandCorruptLayer(t *testing.T) {
 	ref, pin, digest := publishLayerTree(t, oneFilePerRule(), true)
 	out := filepath.Join(t.TempDir(), "out")
-	got, err := runPinned(t, noEnv, pin, "image", "pack1", "--ref", ref, "--expect-digest", digest, "--out", out)
+	got, err := noPanic(t, pin, "image", "pack1", "--ref", ref, "--expect-digest", digest, "--out", out)
 	if err == nil {
 		t.Fatalf("a corrupted layer was accepted:\n%s", got)
 	}
@@ -208,6 +210,10 @@ func TestPublishPacksCommand(t *testing.T) {
 		if _, err := os.Stat(l); err == nil {
 			t.Errorf("%s key: a lock was written", name)
 		}
+	}
+	// An unreadable key is reported as such, not as a malformed one.
+	if _, err := noPanic(t, pin, argsWith(filepath.Join(t.TempDir(), "none"), packsDir(t), filepath.Join(t.TempDir(), "seed.lock"), no)...); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("absent key: err = %v, want fs.ErrNotExist", err)
 	}
 	dir := packsDir(t)
 	lock := filepath.Join(t.TempDir(), "seed.lock")
