@@ -48,7 +48,7 @@ jobs:
   preflight:
     # Refuse before the long build when the signing secret is missing: the
     # publish steps are fail-closed too, this only saves the hours.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     # The signing key is an environment secret: only the branches the environment
     # allows (main) can read it. The ref test is a second line; a workflow edited
@@ -69,7 +69,7 @@ jobs:
 
   pass1:
     needs: preflight
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # Measured on 4 cores: 31 min; on a hosted runner, 20 min.
     timeout-minutes: 120
     environment: seed-publish
@@ -167,7 +167,7 @@ jobs:
 
   pass2:
     needs: pass1
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # Measured on 4 cores: 3 h 21 (guile alone 4468 s); on a hosted runner,
     # 3 h 17. If this ever runs out, split the pass at guile rather than
     # raising the cap.
@@ -251,7 +251,7 @@ jobs:
 
   pass3:
     needs: [preflight, pass2]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # Measured on 4 cores: 1 h 56 (gcc-15.2.0 alone 5029 s).
     timeout-minutes: 345
     environment: seed-publish
