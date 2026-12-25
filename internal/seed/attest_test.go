@@ -101,6 +101,17 @@ func lower[T any](t *testing.T, p *T, v T) {
 	t.Cleanup(func() { *p = old })
 }
 
+// First in the package on purpose: every publish reads the attestations, so a
+// broken absent-tag answer should fail here, by name, before anything else.
+func TestReadAttestationsAbsentTag(t *testing.T) {
+	tag := attTagOf(t, attHost(t)+"/o/r:none")
+	noPanic(t, "absent tag", func() {
+		if got, err := readAttestations(tag, nil); err != nil || len(got) != 0 {
+			t.Errorf("got %d layers, %v", len(got), err)
+		}
+	})
+}
+
 func TestPublishAppendsAttestations(t *testing.T) {
 	host := attHost(t)
 	_, key := testKey(t)
