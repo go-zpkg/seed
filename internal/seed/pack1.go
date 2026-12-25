@@ -212,6 +212,7 @@ func Pack1With(r io.Reader, rules []Pack1Rule, create PackCreator) (*Pack1Report
 		if h.Mode&(c_ISUID|c_ISGID) != 0 {
 			return fail(fmt.Errorf("%q: setuid/setgid mode %o is not repackaged", name, h.Mode))
 		}
+		moved := false
 		if h.Typeflag == tar.TypeSymlink {
 			// A symlink has no body: a declared size would be copied into the
 			// signed header and make a reader that skips it land inside the
@@ -219,6 +220,7 @@ func Pack1With(r io.Reader, rules []Pack1Rule, create PackCreator) (*Pack1Report
 			if h.Size != 0 {
 				return fail(fmt.Errorf("%q: a symlink declares %d bytes of body", name, h.Size))
 			}
+			h.Linkname, moved = relativeLink(rel, h.Linkname)
 			if err := checkLinkname(rel, h.Linkname); err != nil {
 				return fail(fmt.Errorf("%q: %w", name, err))
 			}
@@ -240,6 +242,9 @@ func Pack1With(r io.Reader, rules []Pack1Rule, create PackCreator) (*Pack1Report
 			continue
 		}
 		claimed[owner] = true
+		if moved {
+			rep.Relocate = append(rep.Relocate, rules[owner].Project+":"+rel)
+		}
 		s, err := open(rules[owner])
 		if err != nil {
 			return fail(err)
@@ -332,6 +337,22 @@ const (
 	c_ISUID = 0o4000
 	c_ISGID = 0o2000
 )
+
+// relativeLink rewrites an absolute symlink target inside /usr (bzip2's
+// Makefile names its links by the install prefix) as the relative one that
+// still resolves once the tree is extracted under another prefix. Any other
+// target is returned as it is, for checkLinkname to judge.
+func relativeLink(rel, link string) (string, bool) {
+	to, ok := strings.CutPrefix(link, "/usr/")
+	if !ok || path.Clean(link) != link {
+		return link, false
+	}
+	up, dir := "", path.Dir(rel)
+	for dir != "." && !strings.HasPrefix(to, dir+"/") {
+		up, dir = up+"../", path.Dir(dir)
+	}
+	return up + strings.TrimPrefix(to, dir+"/"), true
+}
 
 // checkLinkname refuses a symlink that leaves the /usr tree it is relocated
 // with: an absolute target, or one whose ".." climbs out of /usr.

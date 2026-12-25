@@ -142,7 +142,8 @@ PR 6 (M6) is `seed1-packages` (`.github/workflows/seed1-packages.yml`, manual).
 compiled-in key, digest equal to the `--expect-digest` input), streams its single
 layer and splits every file into one tarball per project by the reviewed rules in
 `internal/seed/pack1rules.go` (26 projects, each with the version the image holds).
-A file no rule claims, a special entry, an absolute or escaping symlink target, a
+A file no rule claims, a special entry, an escaping symlink target or an absolute
+one outside `/usr` (one inside it is made relative), a
 setuid/setgid mode, a duplicate name, an entry below a symlink, a `..` after a
 name in a symlink target, a bound exceeded (entries, names, per-entry and
 total bytes, for every entry), or a rule that claims nothing is a refusal, not a

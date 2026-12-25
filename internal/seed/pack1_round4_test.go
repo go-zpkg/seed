@@ -3,8 +3,12 @@ package seed
 import (
 	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"errors"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -93,6 +97,67 @@ func TestPack1RewritesOnlyGlibcLinkerScripts(t *testing.T) {
 	want := "p:lib/libc.so p:lib/libm.a p:lib/libm.so"
 	if got := strings.Join(rep.Relocate, " "); got != want {
 		t.Errorf("rewritten: %s, want %s", got, want)
+	}
+}
+
+// bzip2's Makefile leaves absolute links in the image; they must resolve under
+// whatever prefix the artifact is extracted to.
+func TestRelativeLink(t *testing.T) {
+	for _, c := range []struct {
+		rel, link, want string
+		moved           bool
+	}{
+		{"bin/bzcmp", "/usr/bin/bzdiff", "bzdiff", true},
+		{"bin/x", "/usr/lib/y", "../lib/y", true},
+		{"lib/a/b/c", "/usr/lib/a/d", "../d", true},
+		{"lib/a/b", "/usr/lib/ab", "../ab", true},
+		{"x", "/usr/bin/y", "bin/y", true},
+		{"bin/x", "/usr/bin", "../bin", true},
+		{"bin/x", "/usr/", "/usr/", false},
+		{"bin/x", "/usr/bin/../../etc/y", "/usr/bin/../../etc/y", false},
+		{"bin/x", "/etc/y", "/etc/y", false},
+		{"bin/x", "y", "y", false},
+	} {
+		if got, moved := relativeLink(c.rel, c.link); got != c.want || moved != c.moved {
+			t.Errorf("%s -> %s: %q, %v; want %q, %v", c.rel, c.link, got, moved, c.want, c.moved)
+		}
+	}
+}
+
+func TestPack1MakesAbsoluteLinksRelative(t *testing.T) {
+	out := t.TempDir()
+	rep, err := Pack1(layer(t, []tent{
+		{name: "usr/bin/bzdiff", body: "x"},
+		{name: "usr/bin/bzcmp", link: "/usr/bin/bzdiff", typ: tar.TypeSymlink},
+	}), []Pack1Rule{{Project: "p", Version: "1", Prefixes: []string{"bin"}}}, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(rep.Relocate, " "); got != "p:bin/bzcmp" {
+		t.Errorf("Relocate = %q", got)
+	}
+	f, err := os.Open(filepath.Join(out, "p", "v1.tar.gz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	links := map[string]string{}
+	for tr := tar.NewReader(gz); ; {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		links[h.Name] = h.Linkname
+	}
+	if links["bin/bzcmp"] != "bzdiff" {
+		t.Errorf("packed links = %v", links)
 	}
 }
 

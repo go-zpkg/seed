@@ -59,7 +59,7 @@ var Seed1Rules = []Pack1Rule{
 	{Project: "gnu.org/gcc", Version: "15.2.0",
 		Prefixes: []string{"lib/gcc", "libexec/gcc", "include/finclude"},
 		Globs: []string{
-			"lib/libitm*",
+			"lib/libitm*", "lib/libcc1*", // libcc1: built by the native gcc pass only
 			"bin/c++", "bin/cc", "bin/cpp", "bin/g++", "bin/gcc", "bin/gcc-ar", "bin/gcc-nm",
 			"bin/gcc-ranlib", "bin/gcov", "bin/gcov-dump", "bin/gcov-tool", "bin/lto-dump",
 			"bin/x86_64-seed-linux-gnu-*",

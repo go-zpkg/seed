@@ -161,8 +161,22 @@ func TestRelocateLinkerScript(t *testing.T) {
 	}
 }
 
-// Every rule of the real table names a project and a version, and the
-// versions the sources file pins agree with it.
+// Files only the native gcc pass of seed1/native.sh installs.
+func TestSeed1RulesClaimLibcc1(t *testing.T) {
+	for _, rel := range []string{"lib/libcc1.so", "lib/libcc1.so.0.0.0", "lib/libcc1.la", "lib/gcc/x86_64-seed-linux-gnu/15.2.0/plugin/libcp1plugin.so"} {
+		owner := ""
+		for _, r := range Seed1Rules {
+			if r.claims(rel) {
+				owner = r.Project
+				break
+			}
+		}
+		if owner != "gnu.org/gcc" {
+			t.Errorf("%s: owned by %q, want gnu.org/gcc", rel, owner)
+		}
+	}
+}
+
 // The versions of the pinned sources are written twice, in seed1/sources.txt
 // and in Seed1Rules: a bumped pin must not leave the artifacts mislabelled.
 func TestSeed1RulesFollowThePins(t *testing.T) {
@@ -206,6 +220,7 @@ func TestSeed1RulesFollowThePins(t *testing.T) {
 	}
 }
 
+// Every rule of the real table names a project and a version.
 func TestSeed1RulesShape(t *testing.T) {
 	seen := map[string]bool{}
 	for i, r := range Seed1Rules {

@@ -174,9 +174,10 @@ takes signed zpkg artifacts. The manual workflow `seed1-packages.yml` (input
   binutils, glibc, linux-headers, coreutils, perl, python, ...). Every file must
   belong to a rule; a file no rule claims fails the run (`--unclaimed-out` lists
   them). The linker scripts of glibc (`libc.so`, `libm.so`, `libm.a`) are
-  relocated so they do not name absolute paths. The run is bounded (entry
-  count, per-entry and total bytes; only small `lib/` files are buffered, the
-  rest is streamed) and refuses absolute or escaping symlink targets, setuid or
+  relocated so they do not name absolute paths, and a symlink to `/usr/...`
+  (bzip2's) is made relative. The run is bounded (entry count, per-entry and
+  total bytes; only those scripts are buffered, the rest is streamed) and
+  refuses other absolute or escaping symlink targets, setuid or
   setgid modes, duplicate names, any entry below a symlink, a `..` after a name
   in a symlink target, and a project rule that claims nothing; the bounds count
   every entry, dropped ones and entry names included. Extended attributes
@@ -200,8 +201,9 @@ takes signed zpkg artifacts. The manual workflow `seed1-packages.yml` (input
 The consuming repository commits `seed.lock` after review. Nothing in it is taken
 from the registry: a seed artifact is accepted only if its digest is in the lock
 and its signature verifies under the locked key, so a mirror may serve the same
-artifacts from another registry, and a third party may run the workflow on its own
-seed1 and commit its own lock (own key, own digests).
+artifacts from another registry. A third party may run the workflow on its own
+seed1 and commit its own lock (own digests); signing with its own key also means
+building `seedtool` with that key pinned, since `publish-packs` refuses any other.
 
 ### seed2, seed3 and the fixed point (M4)
 

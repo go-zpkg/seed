@@ -37,7 +37,9 @@ func TestPack1SymlinkTargets(t *testing.T) {
 	}{
 		{"libc.so.6", true},
 		{"../lib/libc.so.6", true},
-		{"/usr/lib/libc.so.6", false},
+		{"/usr/lib/libc.so.6", true}, // inside /usr: made relative
+		{"/etc/passwd", false},
+		{"/usr/../etc/passwd", false},
 		{"../../etc/passwd", false},
 		{"../..", false},
 		{"", false},
