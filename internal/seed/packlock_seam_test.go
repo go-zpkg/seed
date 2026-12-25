@@ -43,4 +43,22 @@ func TestListPacksRefusesUnrelatablePath(t *testing.T) {
 	}
 }
 
+func TestPromoteRefusesUnrelatablePath(t *testing.T) {
+	stage, out := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(stage, "v1.tar.gz"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	boom := errors.New("boom")
+	old := relPath
+	t.Cleanup(func() { relPath = old })
+	relPath = func(string, string) (string, error) { return "", boom }
+
+	if err := promote(stage, out); !errors.Is(err, boom) {
+		t.Fatalf("promote = %v; want the Rel error", err)
+	}
+	if left, err := os.ReadDir(out); err != nil || len(left) != 0 {
+		t.Fatalf("out = %v, %v; want it empty", left, err)
+	}
+}
+
 const hex64 = "0000000000000000000000000000000000000000000000000000000000000000"

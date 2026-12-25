@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 )
 
 // listDir is os.ReadDir; a variable only so a test can make the listing of
@@ -59,8 +58,11 @@ func promote(stage, outDir string) error {
 		if d.IsDir() {
 			return nil
 		}
-		// WalkDir only yields paths under stage, so the prefix is always there.
-		dst := filepath.Join(outDir, strings.TrimPrefix(p, stage+string(filepath.Separator)))
+		rel, err := relPath(stage, p)
+		if err != nil {
+			return err
+		}
+		dst := filepath.Join(outDir, rel)
 		if _, err := os.Lstat(dst); err == nil {
 			return fmt.Errorf("%s already exists, not overwriting it", dst)
 		} else if !errors.Is(err, fs.ErrNotExist) {
