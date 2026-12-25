@@ -38,6 +38,7 @@ jobs:
       - run: go test ./internal/seed -run '^$' -fuzz '^FuzzParseSubmoduleStatus$' -fuzztime 30s
       - run: go test ./internal/seed -run '^$' -fuzz '^FuzzParsePins$' -fuzztime 30s
       - run: go test ./internal/seed -run '^$' -fuzz '^FuzzVerifySig$' -fuzztime 30s
+      - run: go test ./internal/seed -run '^$' -fuzz '^FuzzPack1$' -fuzztime 30s
 
   govulncheck:
     runs-on: ubuntu-24.04

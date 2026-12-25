@@ -137,6 +137,30 @@ Per stage, not only for the final image, so that a difference names its stage.
 The jobs hold no key and no write scope; the verdict is the job conclusion and
 the log (both diffIDs and the first differing entries, 50 by default).
 
+PR 6 (M6) is `seed1-packages` (`.github/workflows/seed1-packages.yml`, manual).
+`seedtool image pack1` verifies the `-seed1` image (cosign signature under the
+compiled-in key, digest equal to the `--expect-digest` input), streams its single
+layer and splits every file into one tarball per project by the reviewed rules in
+`internal/seed/pack1rules.go` (26 projects, each with the version the image holds).
+A file no rule claims, a special entry, an absolute or escaping symlink target, a
+setuid/setgid mode, a duplicate name, an entry below a symlink, a `..` after a
+name in a symlink target, a bound exceeded (entries, names, per-entry and
+total bytes, for every entry), or a rule that claims nothing is a refusal, not a
+skip. Extended attributes are dropped. Output is staged and promoted only on
+success; `ListPacks` refuses a hidden leftover of a killed run. Only absolute-prefix linker scripts (`GNU ld script`) are rewritten,
+to be relative to the artifact. Documentation, man, info and locale trees are
+dropped on purpose: they are not build inputs. `seedtool image publish-packs` then
+signs and publishes each tarball with `zpkb publish` to
+`oci://ghcr.io/go-zpkg/seed1-packages` and writes `seed.lock`:
+
+    {"version":1,"registry":"oci://...","key":"<public key>","source":"<image@digest>",
+     "artifacts":[{"project":"gnu.org/gcc","version":"15.2.0","platform":"linux/x86-64","digest":"sha256:..."}]}
+
+The lock names no registry that is trusted by itself: a consumer accepts an
+artifact only if its digest is in the lock and its signature verifies under the
+lock's key, whichever registry serves it. go-zpkg/packages commits the lock.
+The lock is written only if every publish succeeded.
+
 ### M4: seed2, seed3 and the fixed point
 
 `seed1/seed2.sh` rebuilds the toolchain (glibc 2.41, binutils 2.41, gcc 15.2.0)

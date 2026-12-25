@@ -1,0 +1,189 @@
+package seed
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+type tent struct {
+	name, body, link string
+	typ              byte
+}
+
+func layer(t *testing.T, es []tent) *bytes.Reader {
+	t.Helper()
+	var b bytes.Buffer
+	tw := tar.NewWriter(&b)
+	for _, e := range es {
+		h := &tar.Header{Name: e.name, Typeflag: e.typ, Mode: 0o755, Linkname: e.link}
+		if h.Typeflag == 0 {
+			h.Typeflag = tar.TypeReg
+		}
+		if h.Typeflag == tar.TypeReg {
+			h.Size = int64(len(e.body))
+		}
+		if err := tw.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+		if h.Typeflag == tar.TypeReg {
+			if _, err := tw.Write([]byte(e.body)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return bytes.NewReader(b.Bytes())
+}
+
+func readPack(t *testing.T, p string) map[string]string {
+	t.Helper()
+	f, err := os.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	tr := tar.NewReader(gz)
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return got
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(tr)
+		got[h.Name] = string(b)
+	}
+}
+
+var testRules = []Pack1Rule{
+	{Drop: true, Prefixes: []string{"share/man", "etc/rpc"}},
+	{Project: "gnu.org/gcc", Version: "1", Prefixes: []string{"bin/gcc"}},
+	{Project: "gnu.org/glibc", Version: "2", Prefixes: []string{"include"}, Globs: []string{"lib/libc.so*"}},
+}
+
+func TestPack1Splits(t *testing.T) {
+	out := t.TempDir()
+	in := layer(t, []tent{
+		{name: "bin", typ: tar.TypeSymlink, link: "usr/bin"},
+		{name: "usr/", typ: tar.TypeDir},
+		{name: "usr/bin/gcc", body: "elf"},
+		{name: "usr/include/stdio.h", body: "h"},
+		{name: "usr/lib/libc.so", body: "/* GNU ld script */\nGROUP ( /usr/lib/libc.so.6 /usr/lib/libc_nonshared.a )"},
+		{name: "usr/share/man/man1/gcc.1", body: "man"},
+		{name: "etc/rpc", body: "x"},
+	})
+	rep, err := Pack1(in, testRules, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Dropped != 4 {
+		t.Errorf("Dropped = %d, want 4 (layout symlink, usr/ directory, man page, etc/rpc)", rep.Dropped)
+	}
+	gcc := readPack(t, filepath.Join(out, "gnu.org/gcc/v1.tar.gz"))
+	if len(gcc) != 1 || gcc["bin/gcc"] != "elf" {
+		t.Errorf("gcc = %v", gcc)
+	}
+	glibc := readPack(t, filepath.Join(out, "gnu.org/glibc/v2.tar.gz"))
+	if glibc["include/stdio.h"] != "h" {
+		t.Errorf("glibc = %v", glibc)
+	}
+	if ls := glibc["lib/libc.so"]; !strings.Contains(ls, "( libc.so.6 libc_nonshared.a") || strings.Contains(ls, "/usr/") {
+		t.Errorf("linker script not relocated: %q", ls)
+	}
+	if len(rep.Relocate) != 1 || rep.Relocate[0] != "gnu.org/glibc:lib/libc.so" {
+		t.Errorf("Relocate = %v", rep.Relocate)
+	}
+}
+
+func TestPack1RefusesUnclaimed(t *testing.T) {
+	for _, name := range []string{"usr/bin/mystery", "opt/thing", "etc/passwd"} {
+		rep, err := Pack1(layer(t, []tent{{name: name, body: "x"}}), testRules, t.TempDir())
+		if !errors.Is(err, ErrUnclaimed) {
+			t.Fatalf("%s: err = %v, want ErrUnclaimed", name, err)
+		}
+		if rep == nil || len(rep.Unclaimed) != 1 || rep.Unclaimed[0] != name {
+			t.Errorf("%s: Unclaimed = %+v", name, rep)
+		}
+	}
+}
+
+func TestPack1RefusesSpecialEntries(t *testing.T) {
+	_, err := Pack1(layer(t, []tent{{name: "usr/bin/gcc", typ: tar.TypeLink, link: "usr/bin/cc"}}), testRules, t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "not a file or a symlink") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// A Drop rule wins over an owner's broader prefix.
+func TestPack1DropBeforeOwner(t *testing.T) {
+	rules := []Pack1Rule{
+		{Project: "p", Version: "1", Prefixes: []string{"share"}},
+		{Drop: true, Prefixes: []string{"share/man"}},
+	}
+	out := t.TempDir()
+	rep, err := Pack1(layer(t, []tent{{name: "usr/share/man/a.1", body: "m"}, {name: "usr/share/k", body: "k"}}), rules, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Dropped != 1 {
+		t.Errorf("Dropped = %d", rep.Dropped)
+	}
+	if got := readPack(t, filepath.Join(out, "p/v1.tar.gz")); len(got) != 1 || got["share/k"] != "k" {
+		t.Errorf("pack = %v", got)
+	}
+}
+
+func TestRelocateLinkerScript(t *testing.T) {
+	in := "/* GNU ld script */\nGROUP ( /usr/lib/libc.so.6 /usr/lib/libc_nonshared.a  AS_NEEDED ( /usr/lib/ld-linux-x86-64.so.2 ) )\n"
+	out, changed := RelocateLinkerScript([]byte(in))
+	if !changed || strings.Contains(string(out), "/usr/") {
+		t.Errorf("changed=%v out=%q", changed, out)
+	}
+	for _, binary := range []string{"\x7fELF\x00\x01", "plain text without paths"} {
+		if _, changed := RelocateLinkerScript([]byte(binary)); changed {
+			t.Errorf("%q was rewritten", binary)
+		}
+	}
+}
+
+// Every rule of the real table names a project and a version, and the
+// versions the sources file pins agree with it.
+func TestSeed1RulesShape(t *testing.T) {
+	seen := map[string]bool{}
+	for i, r := range Seed1Rules {
+		if r.Drop {
+			if r.Project != "" || r.Version != "" {
+				t.Errorf("rule %d: a Drop rule names a project", i)
+			}
+			continue
+		}
+		if r.Project == "" || r.Version == "" || len(r.Prefixes)+len(r.Globs) == 0 {
+			t.Errorf("rule %d (%q) is incomplete", i, r.Project)
+		}
+		k := r.Project + "@" + r.Version
+		if seen[k] {
+			t.Errorf("%s appears in two rules", k)
+		}
+		seen[k] = true
+	}
+	for _, want := range []string{"gnu.org/glibc@2.41", "gnu.org/gcc@15.2.0", "gnu.org/binutils@2.41", "kernel.org/linux-headers@6.12.120"} {
+		if !seen[want] {
+			t.Errorf("table lacks %s", want)
+		}
+	}
+}

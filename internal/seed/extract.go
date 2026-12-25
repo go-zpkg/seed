@@ -22,6 +22,10 @@ var (
 	maxTreeEntry int64 = 8 << 30
 	maxTreeTotal int64 = 32 << 30
 	maxTreeFiles       = 4 << 20
+	// the sum of the entry names pack1 holds before the layer digest is checked
+	maxTreeNames = 64 << 20
+	// the longest entry name or link target pack1 reads (PATH_MAX)
+	maxPathBytes = 4096
 )
 
 // The operations on the extracted tree whose failure cannot be provoked on a

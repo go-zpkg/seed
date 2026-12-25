@@ -162,6 +162,45 @@ each, because two passes may publish the same image (the fixed point,
 seed2 == seed3): a publish appends its statement and keeps those already there
 (at most 64).
 
+### seed1-packages (M6)
+
+The seed1 image is one layer, which a package builder cannot use as a root: zpkb
+takes signed zpkg artifacts. The manual workflow `seed1-packages.yml` (input
+`seed1-digest`, environment `seed-publish`, main only) therefore repackages it:
+
+- `seedtool image pack1` pulls the image (signature verified under the pinned key,
+  manifest digest checked against `--expect-digest`), streams the layer and cuts it
+  into one tarball per project (`<project>/v<version>.tar.gz`, 26 projects: gcc,
+  binutils, glibc, linux-headers, coreutils, perl, python, ...). Every file must
+  belong to a rule; a file no rule claims fails the run (`--unclaimed-out` lists
+  them). The linker scripts of glibc (`libc.so`, `libm.so`, `libm.a`) are
+  relocated so they do not name absolute paths. The run is bounded (entry
+  count, per-entry and total bytes; only small `lib/` files are buffered, the
+  rest is streamed) and refuses absolute or escaping symlink targets, setuid or
+  setgid modes, duplicate names, any entry below a symlink, a `..` after a name
+  in a symlink target, and a project rule that claims nothing; the bounds count
+  every entry, dropped ones and entry names included. Extended attributes
+  (file capabilities) are not carried into a pack. `--expect-digest` must be
+  `sha256:<64 hex digits>` (an empty value would disable the pin); a symlink
+  that declares a body, a name or target over 4096 bytes, a file below a
+  regular file, and a non-empty `--out` are refused; names in errors are
+  quoted. Output is staged in a hidden
+  directory inside `--out` and moved in only on success; `image publish-packs`
+  refuses a hidden leftover of a killed run, so nothing unverified is signed.
+- Documentation (`share/doc`, `share/info`, `share/man`, `share/locale`) is
+  dropped on purpose: a build root needs the tools, not their manuals.
+- `seedtool image publish-packs` publishes each tarball with `zpkb publish`,
+  signed with the go-zpkg key, into `oci://ghcr.io/go-zpkg/seed1-packages`, and
+  writes `seed.lock`: the registry, the trusted public key, the seed1 image
+  digest the tarballs were cut from, and the digest of every artifact. The lock
+  is validated before anything is published, and uploaded as a workflow artifact.
+
+The consuming repository commits `seed.lock` after review. Nothing in it is taken
+from the registry: a seed artifact is accepted only if its digest is in the lock
+and its signature verifies under the locked key, so a mirror may serve the same
+artifacts from another registry, and a third party may run the workflow on its own
+seed1 and commit its own lock (own key, own digests).
+
 ### seed2, seed3 and the fixed point (M4)
 
 `.github/workflows/seed2.yml` (manual, `seed1-digest` input) rebuilds seed1's
@@ -289,7 +328,11 @@ pushed by digest first), so a tag that resolves always has them.
 of that one step. With no key, or one that does not parse, `seedtool` fails
 **before any network call**; nothing is ever pushed unsigned. The workflow's
 `preflight` job runs `check-key` first, so a missing secret fails in seconds,
-not after the build.
+not after the build. The `seed1-packages` workflow instead runs `check-key`
+(key against the pin of the lock) in its own step, writes the key to a mode-0600
+file in `$RUNNER_TEMP`, passes `--sign-key <file>` to `publish-packs` (no
+`SIGNING_KEY` in the environment of any child process) and removes the file in an
+`always()` step.
 
 The workflow reads `secrets.ZPKG_SIGNING_KEY` and both jobs run in the
 `seed-publish` environment, only on `main`. The secret lives **only** in the

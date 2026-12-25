@@ -1,0 +1,103 @@
+name: seed1-packages
+
+# seed1-packages: repackage the published seed1 root image into signed zpkg
+# artifacts, one per project (glibc, gcc, binutils, coreutils, ...), in the
+# registry ghcr.io/go-zpkg/seed1-packages, and emit seed.lock: the registry, the
+# trusted public key and the digest of every artifact. go-zpkg/packages commits
+# that lock file; the artifact library accepts a seed only if it matches it.
+#
+# The split is by seedtool's reviewed rules (internal/seed/pack1rules.go): every
+# file of the image belongs to exactly one project, or the run refuses.
+#
+# Manual only: a publish is a decision, not a side effect of a push. No network
+# beyond the registry: the image is pulled by the digest given as input, and its
+# cosign signature is checked against the compiled-in key before any file is read.
+
+on:
+  workflow_dispatch:
+    inputs:
+      seed1-digest:
+        description: "the manifest digest (sha256:...) of the seed1 image (ghcr.io/go-zpkg/seed0:lb-<commit>-seed1) to repackage"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: seed1-packages-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  LB_COMMIT: 390b0f2633f1fbcf0da8120fae580df6ab81e178
+  # A released zpkb; bumped by a reviewed PR, never floating.
+  ZPKB_VERSION: v0.157.1
+
+jobs:
+  packages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    environment: seed-publish
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+      id-token: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+      - name: free disk (the gcc artifact alone is 1.6 GB unpacked)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: build seedtool and install zpkb
+        run: |
+          go build -o "$RUNNER_TEMP/seedtool" ./cmd/seedtool
+          GOBIN="$RUNNER_TEMP/bin" go install "github.com/go-zpkg/zpkb/cmd/zpkb@${ZPKB_VERSION}"
+      # The key is compared with the pin BEFORE the long split (only check-key
+      # sees it in its environment) and written to a file just before the
+      # publish step, the only one that reads it.
+      - name: check the signing key against the pin
+        env:
+          SIGNING_KEY: ${{ secrets.ZPKG_SIGNING_KEY }}
+        run: '"$RUNNER_TEMP/seedtool" check-key'
+      - name: split the seed1 image into per-project tarballs
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+          SEED1_DIGEST: ${{ inputs.seed1-digest }}
+        run: >
+          "$RUNNER_TEMP/seedtool" image pack1
+          --ref "ghcr.io/go-zpkg/seed0:lb-${LB_COMMIT}-seed1"
+          --expect-digest "$SEED1_DIGEST"
+          --out "$RUNNER_TEMP/packs"
+      - name: write the signing key to a file
+        env:
+          SIGNING_KEY: ${{ secrets.ZPKG_SIGNING_KEY }}
+        run: |
+          umask 077
+          printf '%s\n' "$SIGNING_KEY" > "$RUNNER_TEMP/signing.key"
+      - name: sign and publish the artifacts, write seed.lock
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+          SEED1_DIGEST: ${{ inputs.seed1-digest }}
+        run: |
+          PATH="$RUNNER_TEMP/bin:$PATH" "$RUNNER_TEMP/seedtool" image publish-packs \
+            --dir "$RUNNER_TEMP/packs" \
+            --to oci://ghcr.io/go-zpkg/seed1-packages \
+            --sign-key "$RUNNER_TEMP/signing.key" \
+            --source "ghcr.io/go-zpkg/seed0@${SEED1_DIGEST}" \
+            --lock-out "$RUNNER_TEMP/seed.lock"
+      - name: remove the signing key file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/signing.key"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: seed.lock
+          path: ${{ runner.temp }}/seed.lock
+          if-no-files-found: error
