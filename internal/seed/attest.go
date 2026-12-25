@@ -1,6 +1,7 @@
 package seed
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -48,11 +49,8 @@ func readAttestations(tag name.Tag, opts []remote.Option) ([]mutate.Addendum, er
 	if len(d.Manifest) > maxAttManifest {
 		return nil, fmt.Errorf("%s: manifest of %d bytes exceeds the %d bound", tag, len(d.Manifest), maxAttManifest)
 	}
-	img, err := d.Image()
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", tag, err)
-	}
-	m, err := img.Manifest()
+	// The bytes just bounded, parsed as they are: nothing else is fetched here.
+	m, err := v1.ParseManifest(bytes.NewReader(d.Manifest))
 	if err != nil {
 		return nil, fmt.Errorf("%s: manifest: %w", tag, err)
 	}

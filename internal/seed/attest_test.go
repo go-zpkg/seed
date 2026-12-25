@@ -265,6 +265,39 @@ func TestReadAttestationsRefusals(t *testing.T) {
 		pushAtt(t, ref("wide"), dsse("a"))
 		refused(t, ref("wide"), "manifest of ")
 	})
+	// The layer is fetched by a client of its own, whose first request may fail.
+	t.Run("layer client", func(t *testing.T) {
+		pushAtt(t, ref("ping"), dsse("a"))
+		pings := 0
+		opts := []remote.Option{remote.WithTransport(failingTransport{func(r *http.Request) bool {
+			if r.URL.Path != "/v2/" {
+				return false
+			}
+			pings++
+			// The first client pings twice: https, then plain http.
+			return pings > 2
+		}})}
+		var err error
+		noPanic(t, "layer client", func() { _, err = readAttestations(attTagOf(t, ref("ping")), opts) })
+		if err == nil || !strings.Contains(err.Error(), ": layer sha256:") {
+			t.Errorf("got %v", err)
+		}
+	})
+	// Other bytes of the right length: only the digest tells.
+	t.Run("corrupt layer", func(t *testing.T) {
+		inner := registry.New()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/blobs/sha256:") {
+				io.WriteString(w, "uvwxyz")
+				return
+			}
+			inner.ServeHTTP(w, r)
+		}))
+		defer srv.Close()
+		bad := strings.TrimPrefix(srv.URL, "http://") + "/o/r:att"
+		pushAtt(t, bad, dsse("abcdef"))
+		refused(t, bad, "checksum")
+	})
 	// A manifest may lie about the size of a blob the registry holds.
 	t.Run("understated size", func(t *testing.T) {
 		pushAtt(t, ref("real"), dsse("abcdef"))
