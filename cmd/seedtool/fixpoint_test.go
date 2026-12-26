@@ -1,0 +1,54 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestPublishNoReplaceFlag(t *testing.T) {
+	p := publishTree(t)
+	args := []string{"publish", "--ref", p.ref, "--dir", p.tree, "--no-replace"}
+	if _, err := runPinned(t, p.env, p.pin, args...); err != nil {
+		t.Fatalf("identical rerun: %v", err)
+	}
+	put(t, filepath.Join(p.tree, "g"), "changed")
+	if _, err := runPinned(t, p.env, p.pin, args...); err == nil || !strings.Contains(err.Error(), "tag already names another digest") {
+		t.Errorf("changed tree: %v", err)
+	}
+}
+
+func TestImagePullRequireFixedPoint(t *testing.T) {
+	p := publishTree(t)
+	dst := filepath.Join(t.TempDir(), "rootfs")
+	args := []string{"image", "pull", "--ref", p.ref, "--dir", dst, "--require-fixed-point"}
+	if _, err := runPinned(t, noEnv, p.pin, args...); err == nil || !strings.Contains(err.Error(), "needs --expect-digest") {
+		t.Errorf("without a digest: %v", err)
+	}
+	// A signed image that did not build itself is not the fixed point.
+	if _, err := runPinned(t, noEnv, p.pin, append(args, "--expect-digest", p.digest)...); err == nil || !strings.Contains(err.Error(), "not the fixed point") {
+		t.Errorf("signed image: %v", err)
+	}
+	if _, err := os.Stat(dst); !os.IsNotExist(err) {
+		t.Errorf("extracted before the check: %v", err)
+	}
+}
+
+func TestELFCheckCommand(t *testing.T) {
+	dir := t.TempDir()
+	elf := make([]byte, 64)
+	copy(elf, "\x7fELF\x02\x01\x01")
+	elf[16], elf[18], elf[20], elf[52] = 1, 183, 1, 64
+	put(t, filepath.Join(dir, "a"), string(elf))
+	out, err := run(t, noEnv, "elf", "check", "--dir", dir, "--machine", "aarch64", "--min-files", "1")
+	if err != nil || !strings.Contains(out, "1 ELF files and 0 ELF archive members, all aarch64") {
+		t.Fatalf("%q %v", out, err)
+	}
+	if _, err := run(t, noEnv, "elf", "check", "--dir", dir, "--machine", "aarch64", "--min-files", "2"); err == nil {
+		t.Error("below the minimum accepted")
+	}
+	if _, err := run(t, noEnv, "elf", "check", "--dir", dir, "--machine", "aarch64"); err == nil {
+		t.Error("no --min-files accepted")
+	}
+}

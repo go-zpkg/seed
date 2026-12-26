@@ -202,7 +202,11 @@ type Target struct {
 	// NoOverwrite refuses, before anything is pushed, when Ref already exists
 	// (ErrTagExists); a registry that cannot say refuses too.
 	NoOverwrite bool
-	Remote      []remote.Option
+	// NoReplace refuses, before anything is pushed, when Ref already names
+	// another digest (ErrTagDiffers); a registry that cannot say refuses too.
+	// The same digest goes through, so a rerun of a reproducible build passes.
+	NoReplace bool
+	Remote    []remote.Option
 }
 
 // DefaultAuth reads OCI_USERNAME / OCI_PASSWORD (set only on the publishing
@@ -259,6 +263,15 @@ func Publish(t Target, payloadFile string, predicate map[string]any, keyText str
 	dg := impossible(img.Digest()) // the layer was measured above
 	repo := ref.Context()
 	out := Published{Digest: dg.String()}
+	if t.NoReplace {
+		have, exists, err := resolveTag(tag, t.Remote)
+		if err != nil {
+			return Published{}, err
+		}
+		if exists && have != dg {
+			return Published{}, fmt.Errorf("%s: %w: it is %s, this build is %s", t.Ref, ErrTagDiffers, have, dg)
+		}
+	}
 
 	// Everything is built before the first request, so a predicate that cannot
 	// be serialised refuses with nothing pushed.

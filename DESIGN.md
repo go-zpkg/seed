@@ -298,10 +298,55 @@ next step, the rebuild on an arm runner. (A one-off run of the sysroot under
 qemu user emulation, on an x86_64 build machine, compiled and ran a C++
 program with its own `g++`; it is not part of the workflow.)
 
-Two things the workflow does not do yet. It has no replay jobs like
-`seed1.yml`'s, so nothing shows that the two aarch64 images are reproducible.
-And it does not enforce that `seed2-digest` is the fixed point's: any signed
-`-seed2` image is accepted, and the provenance records which one was used.
+#### Checks around the two images (go-zpkg/seed#31)
+
+**Replays.** `repro-cross-aarch64` and `repro-stage2-aarch64`, like the replay
+jobs of `seed1.yml`, rebuild each image from the inputs the publishing job used
+and fail when `verify-repro` finds another layer. They hold no signing key, have
+no environment and can only read packages. Until a run of the workflow has
+passed them, nothing shows that the two aarch64 images are reproducible.
+
+**The base is the fixed point.** `image pull --require-fixed-point` reads the
+signed attestations of the given digest and requires one that says the image
+was built from that same digest (`base-image` equals the subject). That is what
+the fixed point is, observed: a pass whose input and output are one image. It
+needs no digest or registry written in code, and it follows the chain when
+`LB_COMMIT` or a script changes. A digest committed in the repository was the
+other choice; it would have to be bumped by hand after each new fixed point.
+Checked on the published images on 2026-12-26: `sha256:5a975a68...` passes
+(the seed3 statement), the stage2 image `sha256:ac47eccd...` is refused. The
+check trusts what the signing key signed; it does not rebuild anything.
+`cosign verify-attestation` verifies the DSSE signature and predicate type and
+can apply a CUE or Rego policy (docs.sigstore.dev, "Verifying attestations");
+its documentation does not describe comparing the subject with a dependency,
+so the rule is in `seedtool`.
+
+**The sysroot's ELF files.** `seed1/stage2.sh` sweeps them with `readelf`
+inside the sandbox, where there is no Go. `seedtool elf check`, run by the
+workflow before the provenance step, adds the strict half: a file that starts
+as ELF and cannot be parsed is an error, so are a damaged or thin `ar` archive
+and a member of another machine, and at least `--min-files` ELF files must be
+present. The published x86_64 stage2 image has 550 in `seed1/sysroot` (253 of
+them gconv modules) and 20 `ar` archives; the minimum is 500, to leave room for
+what differs by architecture. Archive members do not count toward it.
+
+**Tags.** Every `publish` of a rootfs, x86_64 and aarch64, has `--no-replace`:
+a tag naming the same digest passes, a tag naming another digest refuses, and
+so does a registry that cannot say. The mirror and seed1-sources keep
+`--no-overwrite`, which refuses any existing tag. Consequences: a change that
+changes an image needs its tag deleted by hand (or a new `LB_COMMIT`); a rerun
+whose output is not bit-identical is refused; and the check and the tag write
+are two requests, so two concurrent publishers are not excluded by it (the
+workflows' concurrency groups are what keep them apart).
+
+**bubblewrap** is installed at a pinned version
+(`0.9.0-1ubuntu0.3`, noble-updates) in the job that holds the signing key. The
+job fails when the archive drops that version; the bump is then a reviewed
+change. The package's dependencies are not pinned.
+
+A replay shows that the same source, environment and instructions give the
+same bits (reproducible-builds.org, "Definition"); here the runner image is not
+fixed, and the replay runs on the same kind of runner as the build.
 
 ## Not verified by the design review
 
