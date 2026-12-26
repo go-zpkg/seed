@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/registry"
+	"github.com/google/go-containerregistry/pkg/v1/empty"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 )
 
@@ -79,5 +80,14 @@ func TestPublishPlatformRefusedBeforeNetwork(t *testing.T) {
 	}
 	if n := atomic.LoadInt64(&hits); n != 0 {
 		t.Errorf("%d requests made for a refused platform", n)
+	}
+}
+
+// An empty platform must hand back the very image it was given: rewriting the
+// config, even to the same values, is work and a chance to move the digest of
+// every name already published.
+func TestWithPlatformEmptyIsIdentity(t *testing.T) {
+	if withPlatform(empty.Image, "") != empty.Image {
+		t.Fatal("an empty platform rebuilt the image")
 	}
 }
