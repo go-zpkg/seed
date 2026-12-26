@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/go-attest/sign"
@@ -22,6 +24,14 @@ var ErrNotFixedPoint = errors.New("not the fixed point")
 // builderPrefix starts the builder.id of every run this repository publishes
 // from: the workflows write ${{ github.workflow_ref }} there.
 const builderPrefix = "go-zpkg/seed/.github/workflows/"
+
+// workflowName is a plain <name>.yml: ASCII letters, digits, '_', '-' and
+// single dots between them.
+var workflowName = regexp.MustCompile(`^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*\.yml$`)
+
+// externalParameters are the keys of buildDefinition.externalParameters that
+// this repository's publisher writes. SLSA asks a verifier to reject any other.
+var externalParameters = []string{"command", "cores", "liveBootstrapCommit", "pass"}
 
 // CheckFixedPoint requires evidence, signed under pin, that the image digest of
 // ref's repository is a fixed point: an attestation whose subject is digest and
@@ -113,6 +123,7 @@ func selfBuilt(l mutate.Addendum, pub []byte, repo, hexd, wantPass, lbc string) 
 	}
 	// Nothing below is read before the signature held.
 	var st struct {
+		Type    string `json:"_type"`
 		Subject []struct {
 			Name   string            `json:"name"`
 			Digest map[string]string `json:"digest"`
@@ -154,6 +165,9 @@ func selfBuilt(l mutate.Addendum, pub []byte, repo, hexd, wantPass, lbc string) 
 	if st.PredicateType != SLSAPredicateType {
 		return "", fmt.Errorf("predicate type %q", st.PredicateType)
 	}
+	if st.Type != InTotoStatementType {
+		return "", fmt.Errorf("statement type %q, not %q", st.Type, InTotoStatementType)
+	}
 	if len(st.Subject) != 1 || st.Subject[0].Name != repo || st.Subject[0].Digest["sha256"] != hexd {
 		return "", fmt.Errorf("subject is not %s@sha256:%s", repo, hexd)
 	}
@@ -167,6 +181,28 @@ func selfBuilt(l mutate.Addendum, pub []byte, repo, hexd, wantPass, lbc string) 
 	name, ours := strings.CutPrefix(file, builderPrefix)
 	if !ours || strings.Contains(name, "/") || gitRef != "refs/heads/main" {
 		return "", fmt.Errorf("builder %q is not a workflow of %s on main", id, builderPrefix)
+	}
+	if !workflowName.MatchString(name) {
+		return "", fmt.Errorf("builder workflow %q is not a plain <name>.yml", name)
+	}
+	// Read with exact-case names, as a case-sensitive verifier reads them.
+	var all struct {
+		Predicate struct {
+			BuildDefinition struct {
+				ExternalParameters map[string]any `json:"externalParameters"`
+			} `json:"buildDefinition"`
+		} `json:"predicate"`
+	}
+	err = jsonv2.Unmarshal(body, &all)
+	var unknown []string
+	for k := range all.Predicate.BuildDefinition.ExternalParameters {
+		if !slices.Contains(externalParameters, k) {
+			unknown = append(unknown, k)
+		}
+	}
+	if err != nil || len(unknown) > 0 {
+		slices.Sort(unknown)
+		return "", fmt.Errorf("unknown externalParameters %q (%v)", unknown, err)
 	}
 	if p := bd.ExternalParameters.Pass; p != wantPass {
 		return "", fmt.Errorf("made by pass %q, not %q", p, wantPass)

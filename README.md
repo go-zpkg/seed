@@ -219,7 +219,12 @@ not measured yet.
 The workflow refuses a base that is not the fixed point
 (`image pull --require-fixed-point seed3`: a signed attestation must say that
 pass seed3, at the live-bootstrap commit the tag names, built the image from
-itself), checks every ELF file of the sysroot
+itself; the statement must also claim the build type
+`https://github.com/go-zpkg/seed/buildtypes/live-bootstrap/v1` and a
+`builder.id` of the form
+`go-zpkg/seed/.github/workflows/<name>.yml@refs/heads/main`, and hold no
+external parameter the publisher does not write), checks every ELF file of the
+sysroot
 (`seedtool elf check --dir <root>/seed1/sysroot --machine aarch64 --min-files 500`),
 and two replay jobs without the signing key rebuild both images and compare them
 with what was published. See DESIGN.md (M5).

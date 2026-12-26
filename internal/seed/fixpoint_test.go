@@ -39,6 +39,13 @@ const mainBuilder = "go-zpkg/seed/.github/workflows/seed2.yml@refs/heads/main"
 // builtStatement is passStatement with the build type and builder to claim.
 func builtStatement(t *testing.T, kp *sign.Keypair, repo, subject, pass, commit, buildType, builder string, bases ...string) []byte {
 	t.Helper()
+	params := map[string]any{"pass": pass, "liveBootstrapCommit": commit}
+	return paramStatement(t, kp, repo, subject, params, buildType, builder, bases...)
+}
+
+// paramStatement is builtStatement with every external parameter to claim.
+func paramStatement(t *testing.T, kp *sign.Keypair, repo, subject string, params map[string]any, buildType, builder string, bases ...string) []byte {
+	t.Helper()
 	deps := []any{map[string]any{"name": "distfiles", "digest": map[string]any{"sha256": subject}}}
 	for _, b := range bases {
 		deps = append(deps, map[string]any{"name": "base-image", "digest": map[string]any{"sha256": b}})
@@ -46,7 +53,7 @@ func builtStatement(t *testing.T, kp *sign.Keypair, repo, subject, pass, commit,
 	env, err := Envelope(kp, repo, v1.Hash{Algorithm: "sha256", Hex: subject}, map[string]any{
 		"buildDefinition": map[string]any{
 			"buildType":            buildType,
-			"externalParameters":   map[string]any{"pass": pass, "liveBootstrapCommit": commit},
+			"externalParameters":   params,
 			"resolvedDependencies": deps,
 		},
 		"runDetails": map[string]any{"builder": map[string]any{"id": builder}},
@@ -95,6 +102,22 @@ func TestCheckFixedPoint(t *testing.T) {
 	repo := func(n string) string { return host + "/" + n }
 	pin := kp.PublicKeyString()
 
+	// The publisher's own parameters are all known.
+	all := push(t, "o/params", dsse(string(paramStatement(t, kp, repo("o/params"), hexd, map[string]any{
+		"pass": "seed3", "liveBootstrapCommit": lbc, "cores": "4", "command": "make",
+	}, BuildType, builderPrefix+"a-b_C.2.yml@refs/heads/main", hexd))))
+	if pass, err := CheckFixedPoint(all, pin, digest, "seed3", nil); err != nil || pass != "seed3" {
+		t.Fatalf("all parameters: pass %q, %v", pass, err)
+	}
+	extra := func(n string) []byte {
+		return paramStatement(t, kp, repo("o/"+n), hexd, map[string]any{
+			"pass": "seed3", "liveBootstrapCommit": lbc, "zz": 1, "Pass": "seed2",
+		}, BuildType, mainBuilder, hexd)
+	}
+	named := func(n, workflow string) []byte {
+		return builtStatement(t, kp, repo("o/"+n), hexd, "seed3", lbc, BuildType, builderPrefix+workflow+"@refs/heads/main", hexd)
+	}
+
 	// The evidence is found among statements that are not evidence.
 	ref := push(t, "o/ok",
 		dsse(string(selfStatement(t, kp, repo("o/ok"), hexd, parent))),
@@ -129,6 +152,19 @@ func TestCheckFixedPoint(t *testing.T) {
 		{"branch", "is not a workflow of", builtStatement(t, kp, repo("o/branch"), hexd, "seed3", lbc, BuildType, builderPrefix+"seed2.yml@refs/heads/x", hexd)},
 		{"atbranch", "is not a workflow of", builtStatement(t, kp, repo("o/atbranch"), hexd, "seed3", lbc, BuildType, builderPrefix+"seed2.yml@refs/heads/x@refs/heads/main", hexd)},
 		{"subdir", "is not a workflow of", builtStatement(t, kp, repo("o/subdir"), hexd, "seed3", lbc, BuildType, builderPrefix+"x/seed2.yml@refs/heads/main", hexd)},
+		{"slashfree", "is not a workflow of", builtStatement(t, kp, repo("o/slashfree"), hexd, "seed3", lbc, BuildType, "x.yml@refs/heads/main", hexd)},
+		{"wfempty", "is not a plain <name>.yml", named("wfempty", "")},
+		{"wfbare", "is not a plain <name>.yml", named("wfbare", ".yml")},
+		{"wfdots", "is not a plain <name>.yml", named("wfdots", "..")},
+		{"wfdotdot", "is not a plain <name>.yml", named("wfdotdot", "a..yml")},
+		{"wfescape", "is not a plain <name>.yml", named("wfescape", "..%2Fx.yml")},
+		{"wfnul", "is not a plain <name>.yml", named("wfnul", "seed2\x00.yml")},
+		{"wfascii", "is not a plain <name>.yml", named("wfascii", "séed2.yml")},
+		{"wfext", "is not a plain <name>.yml", named("wfext", "seed2.yaml")},
+		{"wftail", "is not a plain <name>.yml", named("wftail", "seed2.yml\n")},
+		{"sttype", `statement type "x"`, signed(kp, InTotoPayloadType, `{"_type":"x","predicateType":"`+SLSAPredicateType+`"}`)},
+		{"notype", `statement type ""`, signed(kp, InTotoPayloadType, `{"predicateType":"`+SLSAPredicateType+`"}`)},
+		{"extra", `unknown externalParameters ["Pass" "zz"]`, extra("extra")},
 		{"twice", "duplicate object member name", signed(kp, InTotoPayloadType, `{"predicateType":"x","predicateType":"x"}`)},
 		{"varianttype", "statement: json: cannot unmarshal", signed(kp, InTotoPayloadType, `{"PredicateType":5}`)},
 		{"variant", "case-variant key", signed(kp, InTotoPayloadType, `{"predicateType":"x","PredicateType":"y"}`)},
