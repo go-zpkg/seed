@@ -3,6 +3,7 @@ package seed
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -277,6 +278,14 @@ func TestReadAttestationsRefusals(t *testing.T) {
 		lower(t, &maxAttManifest, 10)
 		pushAtt(t, ref("wide"), dsse("a"))
 		refused(t, ref("wide"), "manifest of ")
+	})
+	// The library gives no image manifest it cannot open today; if it ever
+	// does, that is an error and not an empty list.
+	t.Run("image", func(t *testing.T) {
+		pushAtt(t, ref("img"), dsse("a"))
+		defer func(f func(*remote.Descriptor) (v1.Image, error)) { imageOf = f }(imageOf)
+		imageOf = func(*remote.Descriptor) (v1.Image, error) { return nil, errors.New("injected image failure") }
+		refused(t, ref("img"), ":img: injected image failure")
 	})
 	// The layer is fetched by a client of its own, whose first request may fail.
 	t.Run("layer client", func(t *testing.T) {

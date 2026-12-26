@@ -1,7 +1,6 @@
 package seed
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -29,6 +28,9 @@ var (
 	maxAttManifest       = 1 << 20
 )
 
+// imageOf is a variable only so a test can make it fail.
+var imageOf = (*remote.Descriptor).Image
+
 // readAttestations returns the layers, with their annotations, of the
 // attestation manifest at tag. A 404 is an empty list; every other failure is
 // an error, because a registry that cannot answer has not said there is nothing
@@ -49,8 +51,12 @@ func readAttestations(tag name.Tag, opts []remote.Option) ([]mutate.Addendum, er
 	if len(d.Manifest) > maxAttManifest {
 		return nil, fmt.Errorf("%s: manifest of %d bytes exceeds the %d bound", tag, len(d.Manifest), maxAttManifest)
 	}
-	// The bytes just bounded, parsed as they are: nothing else is fetched here.
-	m, err := v1.ParseManifest(bytes.NewReader(d.Manifest))
+	img, err := imageOf(d)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", tag, err)
+	}
+	// Parses the bytes just bounded: nothing else is fetched here.
+	m, err := img.Manifest()
 	if err != nil {
 		return nil, fmt.Errorf("%s: manifest: %w", tag, err)
 	}
