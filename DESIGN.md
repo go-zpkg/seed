@@ -336,12 +336,7 @@ as ELF and cannot be parsed is an error, so are an ELF object that is not 64-bit
 little-endian or not for the machine, and a damaged, thin or nested `ar` archive
 or one with BSD long names; at least `--min-files` ELF files must be present.
 It recognises content by its magic: an object in another format, or inside a
-compressed or other container, is not looked at. A header is bounded before
-`debug/elf` parses it, which allocates what the file declares: at most 16384
-sections, 256 program headers, a section name table of 1 MiB, not compressed,
-and 128 MiB of copied section names (sections times table size). The largest
-in the published stage2-aarch64 sysroot: 1205 sections, 10 program headers, a
-34498-byte table. The published x86_64 stage2 image has 550 in `seed1/sysroot` (253 of
+compressed or other container, is not looked at. The published x86_64 stage2 image has 550 in `seed1/sysroot` (253 of
 them gconv modules) and 20 `ar` archives; the minimum is 500, to leave room for
 what differs by architecture. Archive members do not count toward it.
 
