@@ -241,8 +241,8 @@ itself; the statement must also claim the build type
 external parameter the publisher does not write), checks every ELF file of the
 sysroot
 (`seedtool elf check --dir <root>/seed1/sysroot --machine aarch64 --min-files 500`),
-and two replay jobs without the signing key rebuild both images and compare them
-with what was published. See DESIGN.md (M5).
+and three replay jobs without the signing key rebuild the three images and compare
+each with what was published. See DESIGN.md (M5).
 
 Every job that uses `.github/actions/lb-setup` installs bubblewrap at one pinned
 version. When Ubuntu supersedes it, all those jobs fail until the pin is bumped.

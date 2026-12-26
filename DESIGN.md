@@ -351,7 +351,7 @@ Measured once on a hosted `ubuntu-24.04-arm` runner (4 cores), branch run
 This run published nothing. The published image and its replay are under
 "Replays" below.
 
-#### Checks around the two images (go-zpkg/seed#31)
+#### Checks around the three images (go-zpkg/seed#31)
 
 **Replays.** `repro-cross-aarch64` and `repro-stage2-aarch64`, like the replay
 jobs of `seed1.yml`, and `repro-native-aarch64` rebuild each image from the
@@ -379,15 +379,14 @@ statement (`_type`), claim this publisher's build type, a `builder.id` that is a
 workflow of `go-zpkg/seed` on `refs/heads/main` (any plain `<name>.yml`, so a
 second architecture's fixed point passes), and no `externalParameters` but the
 ones this publisher writes (`command`, `cores`, `liveBootstrapCommit`, `pass`).
-It must read the same to two decoders: a duplicate key, or a case-variant key
-that changes what `encoding/json` reads, is refused. A variant that sets a field
-the check reads is accepted only where it is written before the exact key and
-the exact value replaces it, as for a scalar; `encoding/json` merges some maps
-and lists into the exact value, and those are refused. A variant that carries
-only keys the check does not decode changes nothing `encoding/json` reads:
-`"ExternalParameters":{"evil":1}` beside the exact `externalParameters` is
-accepted and `evil` is not reported, although a reader that ignores case could
-see it. Writing one takes the signing key. The commit of the build scripts
+The statement is decoded twice, by `encoding/json`, which matches a key whatever
+its case, and by `encoding/json/v2`, which matches case exactly. It is refused
+when it has a duplicate key, when either decoder cannot decode it, or when the
+two end with different values for the fields the check reads. Nothing else about
+a case-variant key is checked: `"ExternalParameters":{"evil":1}` beside the
+exact `externalParameters` passes and `evil` is not reported, although a reader
+that ignores case could see it. Writing one takes the signing key. The commit of
+the build scripts
 (the `workflow-scripts` dependency) is recorded and not checked. That is what
 the fixed point is, observed: a pass whose input and output are one image. It
 needs no digest, pass name or registry written in Go code, and it follows the chain when
