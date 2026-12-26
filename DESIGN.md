@@ -310,8 +310,14 @@ passed them, nothing shows that the two aarch64 images are reproducible.
 the signed attestations of the given digest and requires one that says the image
 was built from that same digest (its one `base-image` entry equals the subject),
 by the pass the caller names (`seed3` in the workflow), at the live-bootstrap
-commit the pulled tag names. That is what the fixed point is, observed: a pass
-whose input and output are one image. It
+commit the pulled tag names. The statement must also claim this publisher's
+build type, and a `builder.id` that is a workflow of `go-zpkg/seed` on
+`refs/heads/main` (any workflow, so a second architecture's fixed point passes).
+It must read the same to two decoders: a duplicate key, or a case-variant key
+that changes what `encoding/json` reads, is refused (a variant written before
+the exact key is overwritten and accepted). The commit of the build scripts
+(the `workflow-scripts` dependency) is recorded and not checked. That is what
+the fixed point is, observed: a pass whose input and output are one image. It
 needs no digest, pass name or registry written in Go code, and it follows the chain when
 `LB_COMMIT` or a script changes. A digest committed in the repository was the
 other choice; it would have to be bumped by hand after each new fixed point.
@@ -330,7 +336,12 @@ as ELF and cannot be parsed is an error, so are an ELF object that is not 64-bit
 little-endian or not for the machine, and a damaged, thin or nested `ar` archive
 or one with BSD long names; at least `--min-files` ELF files must be present.
 It recognises content by its magic: an object in another format, or inside a
-compressed or other container, is not looked at. The published x86_64 stage2 image has 550 in `seed1/sysroot` (253 of
+compressed or other container, is not looked at. A header is bounded before
+`debug/elf` parses it, which allocates what the file declares: at most 16384
+sections, 256 program headers, a section name table of 1 MiB, not compressed,
+and 128 MiB of copied section names (sections times table size). The largest
+in the published stage2-aarch64 sysroot: 1205 sections, 10 program headers, a
+34498-byte table. The published x86_64 stage2 image has 550 in `seed1/sysroot` (253 of
 them gconv modules) and 20 `ar` archives; the minimum is 500, to leave room for
 what differs by architecture. Archive members do not count toward it.
 

@@ -32,6 +32,10 @@ func TestImagePullRequireFixedPoint(t *testing.T) {
 	if _, err := runPinned(t, noEnv, p.pin, empty...); err == nil || !strings.Contains(err.Error(), "needs the name of the pass") {
 		t.Errorf("empty pass name: %v", err)
 	}
+	joined := []string{"image", "pull", "--ref", p.ref, "--dir", dst, "--require-fixed-point="}
+	if _, err := runPinned(t, noEnv, p.pin, joined...); err == nil || !strings.Contains(err.Error(), "needs the name of the pass") {
+		t.Errorf("empty pass name after =: %v", err)
+	}
 	if _, err := runPinned(t, noEnv, p.pin, args...); err == nil || !strings.Contains(err.Error(), "needs --expect-digest") {
 		t.Errorf("without a digest: %v", err)
 	}

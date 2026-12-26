@@ -3,8 +3,10 @@ package seed
 import (
 	"encoding/base64"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 
 	"github.com/go-attest/sign"
@@ -16,6 +18,10 @@ import (
 // ErrNotFixedPoint is returned by CheckFixedPoint when no signed statement
 // shows that the image reproduced itself.
 var ErrNotFixedPoint = errors.New("not the fixed point")
+
+// builderPrefix starts the builder.id of every run this repository publishes
+// from: the workflows write ${{ github.workflow_ref }} there.
+const builderPrefix = "go-zpkg/seed/.github/workflows/"
 
 // CheckFixedPoint requires evidence, signed under pin, that the image digest of
 // ref's repository is a fixed point: an attestation whose subject is digest and
@@ -114,6 +120,7 @@ func selfBuilt(l mutate.Addendum, pub []byte, repo, hexd, wantPass, lbc string) 
 		PredicateType string `json:"predicateType"`
 		Predicate     struct {
 			BuildDefinition struct {
+				BuildType          string `json:"buildType"`
 				ExternalParameters struct {
 					Pass                string `json:"pass"`
 					LiveBootstrapCommit string `json:"liveBootstrapCommit"`
@@ -123,10 +130,26 @@ func selfBuilt(l mutate.Addendum, pub []byte, repo, hexd, wantPass, lbc string) 
 					Digest map[string]string `json:"digest"`
 				} `json:"resolvedDependencies"`
 			} `json:"buildDefinition"`
+			RunDetails struct {
+				Builder struct {
+					ID string `json:"id"`
+				} `json:"builder"`
+			} `json:"runDetails"`
 		} `json:"predicate"`
+	}
+	// encoding/json keeps the last of two equal keys and matches a key to a
+	// field whatever its case, so another reader of the same signed bytes may
+	// see another statement. The v2 decoder refuses duplicates and matches
+	// case exactly: both must read the same thing.
+	strict := st
+	if err := jsonv2.Unmarshal(body, &strict); err != nil {
+		return "", fmt.Errorf("statement: %w", err)
 	}
 	if err := json.Unmarshal(body, &st); err != nil {
 		return "", fmt.Errorf("statement: %w", err)
+	}
+	if !reflect.DeepEqual(st, strict) {
+		return "", errors.New("statement: a case-variant key changes what it says")
 	}
 	if st.PredicateType != SLSAPredicateType {
 		return "", fmt.Errorf("predicate type %q", st.PredicateType)
@@ -135,6 +158,16 @@ func selfBuilt(l mutate.Addendum, pub []byte, repo, hexd, wantPass, lbc string) 
 		return "", fmt.Errorf("subject is not %s@sha256:%s", repo, hexd)
 	}
 	bd := st.Predicate.BuildDefinition
+	if bd.BuildType != BuildType {
+		return "", fmt.Errorf("build type %q, not %q", bd.BuildType, BuildType)
+	}
+	// Any workflow of this repository, as it stands on main.
+	id := st.Predicate.RunDetails.Builder.ID
+	file, gitRef, _ := strings.Cut(id, "@")
+	name, ours := strings.CutPrefix(file, builderPrefix)
+	if !ours || strings.Contains(name, "/") || gitRef != "refs/heads/main" {
+		return "", fmt.Errorf("builder %q is not a workflow of %s on main", id, builderPrefix)
+	}
 	if p := bd.ExternalParameters.Pass; p != wantPass {
 		return "", fmt.Errorf("made by pass %q, not %q", p, wantPass)
 	}
