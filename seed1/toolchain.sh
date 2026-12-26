@@ -32,8 +32,20 @@ toolchain_gcc() {
 	ln -sfn "$SRC/gmp-6.2.1" "$g/gmp"
 	ln -sfn "$SRC/mpfr-4.1.0" "$g/mpfr"
 	ln -sfn "$SRC/mpc-1.2.1" "$g/mpc"
-	# x86_64 libraries go in lib, not lib64 (LFS 6.18).
-	sed -e '/m64=/s/lib64/lib/' -i.orig "$g/gcc/config/i386/t-linux64"
+	# 64-bit libraries go in lib, not lib64 (LFS 6.18; for aarch64 the same edit
+	# as stage2.sh). seed2.sh sets no SEED_ARCH: it gets the x86_64 command.
+	case ${SEED_ARCH:-x86_64} in
+	x86_64) sed -e '/m64=/s/lib64/lib/' -i.orig "$g/gcc/config/i386/t-linux64" ;;
+	aarch64)
+		sed -e '/mabi.lp64=/s/lib64/lib/' -i.orig "$g/gcc/config/aarch64/t-aarch64-linux"
+		# A pattern that no longer matches would leave lib64 behind in silence.
+		grep -q -F 'mabi.lp64=../lib$(' "$g/gcc/config/aarch64/t-aarch64-linux"
+		;;
+	*)
+		echo "unknown SEED_ARCH $SEED_ARCH" >&2
+		exit 1
+		;;
+	esac
 	fresh gcc
 	# The configuration of gcc pass 3, native; see DESIGN.md (M4) for
 	# --disable-bootstrap.

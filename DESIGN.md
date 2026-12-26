@@ -275,8 +275,8 @@ Superseded first measure (offload VM, 32 cores, JOBS=24):
 the two seed1 jobs that make a self-hosting sysroot, `cross.sh` then
 `stage2.sh`, with `SEED_ARCH=aarch64`, and publishes
 `seed0:lb-<commit>-cross-aarch64` and `-stage2-aarch64` (signed, with
-provenance). Both images are linux/amd64: an x86_64 root carrying an aarch64
-sysroot in `/seed1/sysroot`.
+provenance). Both images are an x86_64 root carrying an aarch64 sysroot in
+`/seed1/sysroot`, and their configs name no platform.
 
 The base image is the M4 fixed point (seed2 == seed3,
 `sha256:5a975a68edbe8e597dfbb77ff043b357bc6d45ccb91b2fcad3832c6bb3b8bbf3`),
@@ -297,6 +297,33 @@ that C++ program against the new libstdc++. That a native compiler in the sysroo
 next step, the rebuild on an arm runner. (A one-off run of the sysroot under
 qemu user emulation, on an x86_64 build machine, compiled and ran a C++
 program with its own `g++`; it is not part of the workflow.)
+
+#### The native rebuild on an arm runner (PR 2)
+
+`native-aarch64` runs on `ubuntu-24.04-arm`. It pulls the stage2 image by
+digest and runs `seed1/native.sh`, the script of the x86_64 seed1, with
+`SEED_ARCH=aarch64`, in bwrap with `/seed1/sysroot` as `/`, no network: gcc
+pass 3 built natively by the recipe `toolchain.sh` (the multilib edit is the
+aarch64 one; `seed2.sh` sets no `SEED_ARCH` and runs the x86_64 command), then
+perl, Python, bison, gettext and texinfo. The tree is published as
+`seed0:lb-<commit>-seed1-aarch64`, as the root of the image, signed, with
+provenance and `--no-replace`. `repro-native-aarch64` rebuilds it without the
+signing key and compares.
+
+**Platform.** `seedtool publish` writes no platform in the image config unless
+`--platform` is given (`linux/amd64` or `linux/arm64`), so the digests of the
+images already published do not move. The new image is published as
+`linux/arm64`: its root is aarch64 and a runtime can run it directly.
+
+**Alone.** Before anything is published, the tree is imported as a container
+image of its own (`docker import`, nothing under it) and run with
+`--network none`: `seed1/scratch.sh` compiles and runs a C program and a C++
+program (a thread, an exception) there, and asserts that the loader they ask for
+is `/lib/ld-linux-aarch64.so.1` and that there is no `lib64`.
+
+**From a branch.** `measure-native-aarch64` runs the same steps
+(`.github/actions/native-aarch64-build`) on a branch when the `stage2-digest`
+input is given. It has no environment, no signing key and no package write.
 
 #### Checks around the two images (go-zpkg/seed#31)
 

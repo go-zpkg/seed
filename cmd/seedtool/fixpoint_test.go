@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
 )
 
 func TestPublishNoReplaceFlag(t *testing.T) {
@@ -16,6 +19,30 @@ func TestPublishNoReplaceFlag(t *testing.T) {
 	put(t, filepath.Join(p.tree, "g"), "changed")
 	if _, err := runPinned(t, p.env, p.pin, args...); err == nil || !strings.Contains(err.Error(), "tag already names another digest") {
 		t.Errorf("changed tree: %v", err)
+	}
+}
+
+func TestPublishPlatformFlag(t *testing.T) {
+	p := publishTree(t)
+	args := []string{"publish", "--ref", p.host + "/o/r:arm", "--dir", p.tree}
+	out, err := runPinned(t, p.env, p.pin, append(args, "--platform", "linux/arm64")...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, err := name.ParseReference(p.host + "/o/r:arm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := remote.Image(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cf, err := img.ConfigFile()
+	if err != nil || cf.OS != "linux" || cf.Architecture != "arm64" {
+		t.Errorf("config %+v %v after %q", cf, err, out)
+	}
+	if _, err := runPinned(t, p.env, p.pin, append(args, "--platform", "windows/arm64")...); err == nil || !strings.Contains(err.Error(), "platform must be empty") {
+		t.Errorf("foreign platform: %v", err)
 	}
 }
 

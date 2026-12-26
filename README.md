@@ -198,8 +198,19 @@ an aarch64 glibc 2.41 sysroot with a base userland, binutils 2.41 and gcc
 15.2.0 from inside the published x86_64 fixed point. It runs `seed1/cross.sh`
 and `seed1/stage2.sh` with `SEED_ARCH=aarch64` and publishes
 `ghcr.io/go-zpkg/seed0:lb-<commit>-cross-aarch64` and `-stage2-aarch64` (signed,
-with provenance). Nothing built for aarch64 runs in these jobs; the native
-rebuild on an arm runner is the next step.
+with provenance). Nothing built for aarch64 runs in these two jobs.
+
+`native-aarch64` then rebuilds seed1 natively on an arm runner
+(`seed1/native.sh` with `SEED_ARCH=aarch64`, the stage2 sysroot as `/`),
+compiles and runs a C and a C++ program in a container made of the result alone
+with no network, and publishes it as `-seed1-aarch64` (`linux/arm64`);
+`repro-native-aarch64` rebuilds it without the key. On a branch, the
+`stage2-digest` input runs the same build and checks and publishes nothing:
+
+```sh
+gh workflow run aarch64.yml --ref <branch> \
+  -f seed2-digest=sha256:<hex> -f stage2-digest=sha256:<hex>
+```
 
 The workflow refuses a base that is not the fixed point
 (`image pull --require-fixed-point seed3`: a signed attestation must say that
