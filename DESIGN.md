@@ -316,9 +316,12 @@ images already published do not move. The new image is published as
 `linux/arm64`, which says what its root is. It does not make the published
 reference runnable: the layer has the seed's own media type
 (`application/vnd.go-zpkg.seed.layer.v1.tar`), and in containerd v2.4.4
-`images.DiffCompression` (`core/images/mediatypes.go`) refuses a type it does
+`images.IsLayerType` (`core/images/mediatypes.go`) rejects that type first: the
+unpacker does not take the blob for a layer (`core/unpack/unpacker.go`), and
+`Image.Unpack` fails with "mismatched image rootfs and manifest layers"
+(`client/image.go`). Past that, `images.DiffCompression` refuses a type it does
 not know, so `diff.GetProcessor` (`core/diff/stream.go`) finds no processor
-unless one is configured (read in the source, not run). What was run is
+unless one is configured (all read in the source, not run). What was run is
 `docker import` of a tar of the tree (below), not a pull of the image.
 
 **Alone.** Before anything is published, the tree is imported as a container
@@ -358,12 +361,16 @@ passed them, nothing shows that the two aarch64 images are reproducible.
 the signed attestations of the given digest and requires one that says the image
 was built from that same digest (its one `base-image` entry equals the subject),
 by the pass the caller names (`seed3` in the workflow), at the live-bootstrap
-commit the pulled tag names. The statement must also claim this publisher's
-build type, and a `builder.id` that is a workflow of `go-zpkg/seed` on
-`refs/heads/main` (any workflow, so a second architecture's fixed point passes).
+commit the pulled tag names. The statement must also be an in-toto v1
+statement (`_type`), claim this publisher's build type, a `builder.id` that is a
+workflow of `go-zpkg/seed` on `refs/heads/main` (any plain `<name>.yml`, so a
+second architecture's fixed point passes), and no `externalParameters` but the
+ones this publisher writes (`command`, `cores`, `liveBootstrapCommit`, `pass`).
 It must read the same to two decoders: a duplicate key, or a case-variant key
-that changes what `encoding/json` reads, is refused (a variant written before
-the exact key is overwritten and accepted). The commit of the build scripts
+that changes what `encoding/json` reads, is refused. A variant written before
+the exact key is accepted only where the exact value replaces it, as for a
+scalar; `encoding/json` merges some maps and lists into the exact value, and
+those are refused. The commit of the build scripts
 (the `workflow-scripts` dependency) is recorded and not checked. That is what
 the fixed point is, observed: a pass whose input and output are one image. It
 needs no digest, pass name or registry written in Go code, and it follows the chain when

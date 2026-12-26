@@ -38,6 +38,8 @@ const (
 	DSSEMediaType = "application/vnd.dsse.envelope.v1+json"
 	// InTotoPayloadType is the DSSE payloadType of an in-toto statement.
 	InTotoPayloadType = "application/vnd.in-toto+json"
+	// InTotoStatementType is the _type of an in-toto v1 statement.
+	InTotoStatementType = "https://in-toto.io/Statement/v1"
 	// SLSAPredicateType is the predicateType of a SLSA provenance v1 statement.
 	SLSAPredicateType = "https://slsa.dev/provenance/v1"
 	// SourceAnnotation links a package to its repository on ghcr.io.
@@ -362,7 +364,7 @@ func Envelope(kp *sign.Keypair, repo string, dg v1.Hash, predicate map[string]an
 		return nil, fmt.Errorf("digest algorithm %q: only sha256 is supported", dg.Algorithm)
 	}
 	st := map[string]any{
-		"_type":         "https://in-toto.io/Statement/v1",
+		"_type":         InTotoStatementType,
 		"subject":       []map[string]any{{"name": repo, "digest": map[string]string{"sha256": dg.Hex}}},
 		"predicateType": SLSAPredicateType,
 		"predicate":     predicate,

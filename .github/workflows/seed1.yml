@@ -365,10 +365,22 @@ jobs:
           --lb-dir live-bootstrap --mirror-dir "$RUNNER_TEMP/mirror"
           --ref-out "$RUNNER_TEMP/mirror.ref"
       - name: mount points in the sysroot
-        run: >
-          mkdir -p "$RUNNER_TEMP/root/seed1/sysroot/in/mirror"
-          && touch "$RUNNER_TEMP/root/seed1/sysroot/in/native.sh"
-          "$RUNNER_TEMP/root/seed1/sysroot/in/toolchain.sh"
+        # These run on the host, inside a pulled tree: a symlinked seed1 or
+        # sysroot, or an `in` it already holds, could lead the writes elsewhere.
+        shell: bash
+        run: |
+          sysroot="$RUNNER_TEMP/root/seed1/sysroot"
+          if test -L "$RUNNER_TEMP/root/seed1" || test -L "$sysroot"; then
+            echo "::error::seed1 or sysroot of the pulled tree is a symlink"
+            exit 1
+          fi
+          in="$sysroot/in"
+          if test -e "$in" || test -L "$in"; then
+            echo "::error::the pulled sysroot already holds /in"
+            exit 1
+          fi
+          mkdir -p "$in/mirror"
+          touch "$in/native.sh" "$in/toolchain.sh"
       - name: perl, Python, bison, gettext and texinfo, native, offline, under bwrap
         # The stage2 sysroot is the root: only the toolchain this build made is
         # visible, the pass3 userland is not.
@@ -613,10 +625,21 @@ jobs:
           --ref ghcr.io/go-zpkg/seed0-sources:lb-${{ env.LB_COMMIT }}
           --lb-dir live-bootstrap --mirror-dir "$RUNNER_TEMP/mirror"
       - name: mount points in the sysroot
-        run: >
-          mkdir -p "$RUNNER_TEMP/root/seed1/sysroot/in/mirror"
-          && touch "$RUNNER_TEMP/root/seed1/sysroot/in/native.sh"
-          "$RUNNER_TEMP/root/seed1/sysroot/in/toolchain.sh"
+        # Same refusals as in the first build of this file.
+        shell: bash
+        run: |
+          sysroot="$RUNNER_TEMP/root/seed1/sysroot"
+          if test -L "$RUNNER_TEMP/root/seed1" || test -L "$sysroot"; then
+            echo "::error::seed1 or sysroot of the pulled tree is a symlink"
+            exit 1
+          fi
+          in="$sysroot/in"
+          if test -e "$in" || test -L "$in"; then
+            echo "::error::the pulled sysroot already holds /in"
+            exit 1
+          fi
+          mkdir -p "$in/mirror"
+          touch "$in/native.sh" "$in/toolchain.sh"
       - name: perl, Python, bison, gettext and texinfo, native, offline, under bwrap
         run: >
           bwrap --bind "$RUNNER_TEMP/root/seed1/sysroot" /
