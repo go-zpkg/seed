@@ -119,14 +119,38 @@ func (f badReads) ReadAt(p []byte, off int64) (int, error) {
 	return bytes.NewReader(f.data).ReadAt(p, off)
 }
 
-func (f badReads) Stat() (fs.FileInfo, error) { return nil, f.err }
+// badStat is a file that reads well and fails to Stat. It returns a FileInfo
+// beside the error, so that going on despite the error gives a wrong answer
+// rather than a crash.
+type badStat struct {
+	*os.File
+	err error
+}
+
+func (f badStat) Stat() (fs.FileInfo, error) {
+	fi, err := f.File.Stat()
+	if err != nil {
+		return nil, err
+	}
+	return fi, f.err
+}
 
 // A read that fails is reported as itself, not judged by what it left behind.
 func TestCheckELFReadErrors(t *testing.T) {
 	boom := errors.New("boom")
 	var n ELFCount
 	arm := machines["aarch64"]
-	if err := checkOpenELF(badReads{err: boom}, arm, &n); !errors.Is(err, boom) {
+	dir := writeFiles(t, map[string]string{"a": string(tinyELF(183))})
+	open := openChecked
+	defer func() { openChecked = open }()
+	openChecked = func(p string) (openedFile, error) {
+		f, err := os.Open(p)
+		if err != nil {
+			return nil, err
+		}
+		return badStat{File: f, err: boom}, nil
+	}
+	if _, err := CheckELF(dir, "aarch64", 1); !errors.Is(err, boom) {
 		t.Errorf("stat: %v", err)
 	}
 	if err := checkObject(badReads{err: boom}, 8, arm, &n); !errors.Is(err, boom) {

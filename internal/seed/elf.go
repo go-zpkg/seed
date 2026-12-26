@@ -28,6 +28,16 @@ type ELFCount struct {
 // machines are the names CheckELF accepts.
 var machines = map[string]elf.Machine{"aarch64": elf.EM_AARCH64, "x86_64": elf.EM_X86_64}
 
+// openedFile is what CheckELF needs of a file it opened.
+type openedFile interface {
+	io.ReaderAt
+	io.Closer
+	Stat() (fs.FileInfo, error)
+}
+
+// openChecked is os.Open, replaceable so that a test can make Stat fail.
+var openChecked = func(p string) (openedFile, error) { return os.Open(p) }
+
 // CheckELF requires every ELF file under dir, and every ELF member of an ar
 // archive under it, to be for machine. A file that starts with the ELF magic
 // and cannot be read as ELF is an error, as is an archive that cannot be
@@ -57,12 +67,16 @@ func CheckELF(dir, machine string, minFiles int) (ELFCount, error) {
 		if !d.Type().IsRegular() {
 			return nil
 		}
-		f, err := os.Open(p)
+		f, err := openChecked(p)
 		if err != nil {
 			return err
 		}
 		defer f.Close()
-		if err := checkOpenELF(f, want, &n); err != nil {
+		fi, err := f.Stat()
+		if err != nil {
+			return err
+		}
+		if err := checkObject(f, fi.Size(), want, &n); err != nil {
 			return fmt.Errorf("%s: %w", p, err)
 		}
 		return nil
@@ -74,21 +88,6 @@ func CheckELF(dir, machine string, minFiles int) (ELFCount, error) {
 		return n, fmt.Errorf("%s: %d ELF files, fewer than the minimum %d", dir, n.Files, minFiles)
 	}
 	return n, nil
-}
-
-// statReaderAt is what checkOpenELF needs of an *os.File.
-type statReaderAt interface {
-	io.ReaderAt
-	Stat() (fs.FileInfo, error)
-}
-
-// checkOpenELF judges one open regular file.
-func checkOpenELF(f statReaderAt, want elf.Machine, n *ELFCount) error {
-	fi, err := f.Stat()
-	if err != nil {
-		return err
-	}
-	return checkObject(f, fi.Size(), want, n)
 }
 
 // checkObject judges one regular file by its magic.
