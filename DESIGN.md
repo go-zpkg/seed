@@ -325,6 +325,21 @@ is `/lib/ld-linux-aarch64.so.1` and that there is no `lib64`.
 (`.github/actions/native-aarch64-build`) on a branch when the `stage2-digest`
 input is given. It has no environment, no signing key and no package write.
 
+Measured once on a hosted `ubuntu-24.04-arm` runner (4 cores), branch run
+52009284403, from stage2 `sha256:193cb03b4e5b5c2dd52bc61347c12fc6c93c68045d43797ecc4d4d07d7d6e3c3`:
+
+| | |
+| --- | --- |
+| job, start to end | 22 min 06 s |
+| `native.sh` (its own count) | 1201 s |
+| result tree (`du -sh`) | 2.4 GB |
+| disk free after the build | 105 GB of 145 GB |
+| `elf check` | 695 ELF files, 3674 archive members, all aarch64 |
+| `scratch.sh`, no network | ok |
+
+This run published nothing, so there is no digest to replay against: whether two
+runs give the same layer is not measured until `repro-native-aarch64` passes.
+
 #### Checks around the two images (go-zpkg/seed#31)
 
 **Replays.** `repro-cross-aarch64` and `repro-stage2-aarch64`, like the replay

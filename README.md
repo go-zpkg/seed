@@ -212,6 +212,10 @@ gh workflow run aarch64.yml --ref <branch> \
   -f seed2-digest=sha256:<hex> -f stage2-digest=sha256:<hex>
 ```
 
+One such run took 22 minutes on a hosted 4-core arm runner and produced a 2.4 GB
+tree that compiled and ran the C and C++ programs alone. Its reproducibility is
+not measured yet.
+
 The workflow refuses a base that is not the fixed point
 (`image pull --require-fixed-point seed3`: a signed attestation must say that
 pass seed3, at the live-bootstrap commit the tag names, built the image from
