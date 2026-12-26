@@ -69,8 +69,10 @@ the split; the checkpoint goes to ghcr (one layer per pass, by digest). Tags:
 the digest the previous job published, verifies its signature, and records it
 as the `base-image` dependency of its provenance. The final seed0 is the
 `-pass3` tag.
-Not yet measured: free disk on hosted runners, `ubuntu-24.04-arm` for public
-repositories. M1 measures both.
+Measured 2026-12-26 (CI job `arm64-runner`, run 51935752785):
+`ubuntu-24.04-arm` takes jobs for this public repository (the job started within
+seconds), with 4 cores and 106 GB free of 145 GB on `/`, which also holds
+`$RUNNER_TEMP`.
 
 ## Milestones (one PR each)
 
@@ -78,7 +80,7 @@ repositories. M1 measures both.
 2. M2: pass2 and pass3 to gcc-15.2; a second clean run, digests compared.
 3. M3: linux-headers, glibc 2.41, cross binutils/gcc to x86_64-gnu -> seed1.
 4. M4: native x86_64 rebuild of seed1 (fixpoint compare).
-5. M5: aarch64 cross from seed1 x86_64, then native rebuild on arm.
+5. M5: aarch64 cross from the x86_64 fixed point, then native rebuild on arm.
 6. M6: packages reads seed1; go-pkgx staging removed; a gate refuses any
    go-pkgx reference.
 7. M7 (optional): native stage0-posix aarch64 to M2-Planet.
@@ -265,6 +267,41 @@ Superseded first measure (offload VM, 32 cores, JOBS=24):
   first seed2 run). Build tree about 2.2 GB, each image tar about 2.3 GB. A
   4-core runner is expected to be 2 to 3 times slower; the jobs have a 300 min
   timeout.
+
+### M5: aarch64 (PR 1, the cross toolchain)
+
+`.github/workflows/aarch64.yml` (manual, `seed2-digest` input) cross-builds an
+`aarch64-seed-linux-gnu` toolchain and userland from the x86_64 side. It runs
+the two seed1 jobs that make a self-hosting sysroot, `cross.sh` then
+`stage2.sh`, with `SEED_ARCH=aarch64`, and publishes
+`seed0:lb-<commit>-cross-aarch64` and `-stage2-aarch64` (signed, with
+provenance). Both images are linux/amd64: an x86_64 root carrying an aarch64
+sysroot in `/seed1/sysroot`.
+
+The base image is the M4 fixed point (seed2 == seed3,
+`sha256:5a975a68edbe8e597dfbb77ff043b357bc6d45ccb91b2fcad3832c6bb3b8bbf3`),
+not seed1: it is the one image that reproduces itself from its own compilers.
+
+What `SEED_ARCH` changes:
+
+- the kernel headers are built with `ARCH=arm64`;
+- the 64-bit multilib line set to `lib` is `mabi.lp64=` in
+  `gcc/config/aarch64/t-aarch64-linux` (x86_64: `m64=` in
+  `i386/t-linux64`), and each script asserts that the edit took;
+- the loader is `/lib/ld-linux-aarch64.so.1` and the sysroot has no `lib64`.
+
+The scripts run nothing built for the target. They check that every ELF file of
+the final sysroot is AArch64, that `bash`, `gcc`, `g++`, `ld`, `make` and a
+freshly linked program ask for the loader above, and that the cross `g++` links
+that C++ program against the new libstdc++. That a native compiler in the sysroot actually runs is checked by the
+next step, the rebuild on an arm runner. (A one-off run of the sysroot under
+qemu user emulation, on an x86_64 build machine, compiled and ran a C++
+program with its own `g++`; it is not part of the workflow.)
+
+Two things the workflow does not do yet. It has no replay jobs like
+`seed1.yml`'s, so nothing shows that the two aarch64 images are reproducible.
+And it does not enforce that `seed2-digest` is the fixed point's: any signed
+`-seed2` image is accepted, and the provenance records which one was used.
 
 ## Not verified by the design review
 
