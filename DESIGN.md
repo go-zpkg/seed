@@ -69,8 +69,10 @@ the split; the checkpoint goes to ghcr (one layer per pass, by digest). Tags:
 the digest the previous job published, verifies its signature, and records it
 as the `base-image` dependency of its provenance. The final seed0 is the
 `-pass3` tag.
-Not yet measured: free disk on hosted runners, `ubuntu-24.04-arm` for public
-repositories. M1 measures both.
+Measured 2026-12-26 (CI job `arm64-runner`, run 51935752785):
+`ubuntu-24.04-arm` takes jobs for this public repository (the job started within
+seconds), with 4 cores and 106 GB free of 145 GB on `/`, which also holds
+`$RUNNER_TEMP`.
 
 ## Milestones (one PR each)
 
