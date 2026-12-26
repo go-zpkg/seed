@@ -80,7 +80,7 @@ seconds), with 4 cores and 106 GB free of 145 GB on `/`, which also holds
 2. M2: pass2 and pass3 to gcc-15.2; a second clean run, digests compared.
 3. M3: linux-headers, glibc 2.41, cross binutils/gcc to x86_64-gnu -> seed1.
 4. M4: native x86_64 rebuild of seed1 (fixpoint compare).
-5. M5: aarch64 cross from seed1 x86_64, then native rebuild on arm.
+5. M5: aarch64 cross from the x86_64 fixed point, then native rebuild on arm.
 6. M6: packages reads seed1; go-pkgx staging removed; a gate refuses any
    go-pkgx reference.
 7. M7 (optional): native stage0-posix aarch64 to M2-Planet.
@@ -291,12 +291,17 @@ What `SEED_ARCH` changes:
 - the loader is `/lib/ld-linux-aarch64.so.1` and the sysroot has no `lib64`.
 
 The scripts run nothing built for the target. They check that every ELF file of
-the final sysroot is AArch64, that the userland and the compilers ask for the
-loader above, and that the cross `g++` links a C++ program against the new
-libstdc++. That a native compiler in the sysroot actually runs is checked by the
+the final sysroot is AArch64, that `bash`, `gcc`, `g++`, `ld`, `make` and a
+freshly linked program ask for the loader above, and that the cross `g++` links
+that C++ program against the new libstdc++. That a native compiler in the sysroot actually runs is checked by the
 next step, the rebuild on an arm runner. (A one-off run of the sysroot under
 qemu user emulation, on an x86_64 build machine, compiled and ran a C++
 program with its own `g++`; it is not part of the workflow.)
+
+Two things the workflow does not do yet. It has no replay jobs like
+`seed1.yml`'s, so nothing shows that the two aarch64 images are reproducible.
+And it does not enforce that `seed2-digest` is the fixed point's: any signed
+`-seed2` image is accepted, and the provenance records which one was used.
 
 ## Not verified by the design review
 
