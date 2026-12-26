@@ -32,6 +32,29 @@ func member(name string, data []byte) string {
 	return fmt.Sprintf("%-16s%-12s%-6s%-6s%-8s%-10d`\n", name, "0", "0", "0", "644", len(data)) + string(data) + pad
 }
 
+// elf32 is a header-only 32-bit ELF file for machine m in byte order o.
+func elf32(o binary.ByteOrder, data byte, m uint16) []byte {
+	b := make([]byte, 52)
+	copy(b, "\x7fELF\x01")
+	b[5], b[6] = data, 1
+	o.PutUint16(b[16:], 1)
+	o.PutUint16(b[18:], m)
+	o.PutUint32(b[20:], 1)
+	o.PutUint16(b[40:], 52)
+	return b
+}
+
+// bigELF64 is a header-only 64-bit big-endian ELF file for machine m.
+func bigELF64(m uint16) []byte {
+	b := make([]byte, 64)
+	copy(b, "\x7fELF\x02\x02\x01")
+	binary.BigEndian.PutUint16(b[16:], 1)
+	binary.BigEndian.PutUint16(b[18:], m)
+	binary.BigEndian.PutUint32(b[20:], 1)
+	binary.BigEndian.PutUint16(b[52:], 64)
+	return b
+}
+
 func writeFiles(t testing.TB, files map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -81,6 +104,13 @@ func TestCheckELF(t *testing.T) {
 		{"size.a", arMagic + fmt.Sprintf("%-48s%-10s`\n", "a/", "-1"), "bad member size"},
 		{"badmember.a", arMagic + member("a.o/", []byte(elfMagic)), "not readable as ELF"},
 		{"thin.a", thinArMagic, "thin archive"},
+		{"nested.a", arMagic + member("in.a/", []byte(arMagic+member("a.o/", []byte(x86)))), "is itself an archive"},
+		{"nestedthin.a", arMagic + member("in.a/", []byte(thinArMagic)), "is itself an archive"},
+		{"bsd.a", arMagic + member("#1/4", []byte("a.o\x00"+x86)), "BSD long member name"},
+		{"class32", string(elf32(binary.LittleEndian, 1, 183)), "not 64-bit little-endian"},
+		{"big32", string(elf32(binary.BigEndian, 2, 183)), "not 64-bit little-endian"},
+		{"big64", string(bigELF64(183)), "not 64-bit little-endian"},
+		{"class32.a", arMagic + member("a.o/", elf32(binary.LittleEndian, 1, 183)), "not 64-bit little-endian"},
 	} {
 		dir := writeFiles(t, map[string]string{"ok": arm, c.name: c.content})
 		if _, err := CheckELF(dir, "aarch64", 1); err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), c.name) {
@@ -159,6 +189,11 @@ func TestCheckELFReadErrors(t *testing.T) {
 	ar := []byte(arMagic + member("a.o/", tinyELF(183)))
 	if err := checkObject(badReads{data: ar, at: 8, err: boom}, int64(len(ar)), arm, &n); !errors.Is(err, boom) {
 		t.Errorf("archive header: %v", err)
+	}
+	// The member's content starts after the archive magic and its header.
+	data := int64(len(arMagic) + arHeaderLen)
+	if err := checkObject(badReads{data: ar, at: data, err: boom}, int64(len(ar)), arm, &n); !errors.Is(err, boom) {
+		t.Errorf("member magic: %v", err)
 	}
 }
 

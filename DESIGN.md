@@ -306,11 +306,13 @@ and fail when `verify-repro` finds another layer. They hold no signing key, have
 no environment and can only read packages. Until a run of the workflow has
 passed them, nothing shows that the two aarch64 images are reproducible.
 
-**The base is the fixed point.** `image pull --require-fixed-point` reads the
-signed attestations of the given digest and requires one that says the image
-was built from that same digest (`base-image` equals the subject). That is what
-the fixed point is, observed: a pass whose input and output are one image. It
-needs no digest or registry written in code, and it follows the chain when
+**The base is the fixed point.** `image pull --require-fixed-point <pass>` reads
+the signed attestations of the given digest and requires one that says the image
+was built from that same digest (its one `base-image` entry equals the subject),
+by the pass the caller names (`seed3` in the workflow), at the live-bootstrap
+commit the pulled tag names. That is what the fixed point is, observed: a pass
+whose input and output are one image. It
+needs no digest, pass name or registry written in Go code, and it follows the chain when
 `LB_COMMIT` or a script changes. A digest committed in the repository was the
 other choice; it would have to be bumped by hand after each new fixed point.
 Checked on the published images on 2026-12-26: `sha256:5a975a68...` passes
@@ -324,9 +326,11 @@ so the rule is in `seedtool`.
 **The sysroot's ELF files.** `seed1/stage2.sh` sweeps them with `readelf`
 inside the sandbox, where there is no Go. `seedtool elf check`, run by the
 workflow before the provenance step, adds the strict half: a file that starts
-as ELF and cannot be parsed is an error, so are a damaged or thin `ar` archive
-and a member of another machine, and at least `--min-files` ELF files must be
-present. The published x86_64 stage2 image has 550 in `seed1/sysroot` (253 of
+as ELF and cannot be parsed is an error, so are an ELF object that is not 64-bit
+little-endian or not for the machine, and a damaged, thin or nested `ar` archive
+or one with BSD long names; at least `--min-files` ELF files must be present.
+It recognises content by its magic: an object in another format, or inside a
+compressed or other container, is not looked at. The published x86_64 stage2 image has 550 in `seed1/sysroot` (253 of
 them gconv modules) and 20 `ar` archives; the minimum is 500, to leave room for
 what differs by architecture. Archive members do not count toward it.
 
@@ -337,12 +341,15 @@ so does a registry that cannot say. The mirror and seed1-sources keep
 changes an image needs its tag deleted by hand (or a new `LB_COMMIT`); a rerun
 whose output is not bit-identical is refused; and the check and the tag write
 are two requests, so two concurrent publishers are not excluded by it (the
-workflows' concurrency groups are what keep them apart).
+workflows' concurrency groups are what keep them apart). The digest compared is
+the manifest's, which covers the compressed layer: it may change with the Go or
+ggcr compressor for the same tree, and `--no-replace` then refuses.
 
 **bubblewrap** is installed at a pinned version
-(`0.9.0-1ubuntu0.3`, noble-updates) in the job that holds the signing key. The
-job fails when the archive drops that version; the bump is then a reviewed
-change. The package's dependencies are not pinned.
+(`0.9.0-1ubuntu0.3`, noble-updates) by `.github/actions/lb-setup`, so in every
+job that uses it, those holding the signing key included. Each fails when the
+archive drops that version; the pin must be bumped, by a reviewed change, when
+Ubuntu supersedes it. The package's dependencies are not pinned.
 
 A replay shows that the same source, environment and instructions give the
 same bits (reproducible-builds.org, "Definition"); here the runner image is not

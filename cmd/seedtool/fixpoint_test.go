@@ -21,8 +21,17 @@ func TestPublishNoReplaceFlag(t *testing.T) {
 
 func TestImagePullRequireFixedPoint(t *testing.T) {
 	p := publishTree(t)
+	p.ref = p.host + "/o/r:lb-" + strings.Repeat("c", 40) + "-seed2"
+	if _, err := runPinned(t, p.env, p.pin, "publish", "--ref", p.ref, "--dir", p.tree); err != nil {
+		t.Fatal(err)
+	}
 	dst := filepath.Join(t.TempDir(), "rootfs")
-	args := []string{"image", "pull", "--ref", p.ref, "--dir", dst, "--require-fixed-point"}
+	args := []string{"image", "pull", "--ref", p.ref, "--dir", dst, "--require-fixed-point", "seed3"}
+	// An empty pass name does not switch the check off.
+	empty := []string{"image", "pull", "--ref", p.ref, "--dir", dst, "--require-fixed-point", ""}
+	if _, err := runPinned(t, noEnv, p.pin, empty...); err == nil || !strings.Contains(err.Error(), "needs the name of the pass") {
+		t.Errorf("empty pass name: %v", err)
+	}
 	if _, err := runPinned(t, noEnv, p.pin, args...); err == nil || !strings.Contains(err.Error(), "needs --expect-digest") {
 		t.Errorf("without a digest: %v", err)
 	}

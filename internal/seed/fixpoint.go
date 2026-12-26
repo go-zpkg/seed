@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/go-attest/sign"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
@@ -20,8 +21,12 @@ var ErrNotFixedPoint = errors.New("not the fixed point")
 // ref's repository is a fixed point: an attestation whose subject is digest and
 // whose base image is digest too, that is, a build that started from this image
 // and produced it bit for bit. A signed image that merely carries a pass's tag
-// has no such statement. It returns the pass that made it.
-func CheckFixedPoint(ref, pin, digest string, opts []remote.Option) (string, error) {
+// has no such statement.
+//
+// The statement must also name wantPass as the pass that made it, hold exactly
+// one base-image, and name the live-bootstrap commit that ref's tag
+// (lb-<commit>-...) names. It returns the pass.
+func CheckFixedPoint(ref, pin, digest, wantPass string, opts []remote.Option) (string, error) {
 	tag, pub, err := parseTrusted(ref, pin)
 	if err != nil {
 		return "", err
@@ -33,6 +38,14 @@ func CheckFixedPoint(ref, pin, digest string, opts []remote.Option) (string, err
 	if dg.Algorithm != "sha256" {
 		return "", fmt.Errorf("digest %q: only sha256 is supported", digest)
 	}
+	if wantPass == "" {
+		return "", errors.New("no pass name to require")
+	}
+	lbc, ok := strings.CutPrefix(tag.TagStr(), "lb-")
+	lbc, _, _ = strings.Cut(lbc, "-")
+	if !ok || !isHex40(lbc) {
+		return "", fmt.Errorf("tag %q does not name a live-bootstrap commit (lb-<40 hex>-...)", tag.TagStr())
+	}
 	repo := tag.Context()
 	att := repo.Tag("sha256-" + dg.Hex + ".att")
 	layers, err := readAttestations(att, opts)
@@ -41,7 +54,7 @@ func CheckFixedPoint(ref, pin, digest string, opts []remote.Option) (string, err
 	}
 	var why []error
 	for i, l := range layers {
-		pass, err := selfBuilt(l, pub, repo.Name(), dg.Hex)
+		pass, err := selfBuilt(l, pub, repo.Name(), dg.Hex, wantPass, lbc)
 		if err == nil {
 			return pass, nil
 		}
@@ -55,8 +68,9 @@ func CheckFixedPoint(ref, pin, digest string, opts []remote.Option) (string, err
 }
 
 // selfBuilt verifies one DSSE layer under pub and requires its statement to be
-// SLSA provenance of repo@hexd built from the base image hexd.
-func selfBuilt(l mutate.Addendum, pub []byte, repo, hexd string) (string, error) {
+// SLSA provenance of repo@hexd built from the base image hexd, by the pass
+// wantPass of the live-bootstrap commit lbc.
+func selfBuilt(l mutate.Addendum, pub []byte, repo, hexd, wantPass, lbc string) (string, error) {
 	// readAttestations made a static layer from bytes it already bounded.
 	mt := impossible(l.Layer.MediaType())
 	if string(mt) != DSSEMediaType {
@@ -101,7 +115,8 @@ func selfBuilt(l mutate.Addendum, pub []byte, repo, hexd string) (string, error)
 		Predicate     struct {
 			BuildDefinition struct {
 				ExternalParameters struct {
-					Pass string `json:"pass"`
+					Pass                string `json:"pass"`
+					LiveBootstrapCommit string `json:"liveBootstrapCommit"`
 				} `json:"externalParameters"`
 				ResolvedDependencies []struct {
 					Name   string            `json:"name"`
@@ -120,6 +135,21 @@ func selfBuilt(l mutate.Addendum, pub []byte, repo, hexd string) (string, error)
 		return "", fmt.Errorf("subject is not %s@sha256:%s", repo, hexd)
 	}
 	bd := st.Predicate.BuildDefinition
+	if p := bd.ExternalParameters.Pass; p != wantPass {
+		return "", fmt.Errorf("made by pass %q, not %q", p, wantPass)
+	}
+	if c := bd.ExternalParameters.LiveBootstrapCommit; c != lbc {
+		return "", fmt.Errorf("live-bootstrap commit %q, not the tag's %q", c, lbc)
+	}
+	bases := 0
+	for _, d := range bd.ResolvedDependencies {
+		if d.Name == "base-image" {
+			bases++
+		}
+	}
+	if bases != 1 {
+		return "", fmt.Errorf("%d base-image entries, want exactly one", bases)
+	}
 	for _, d := range bd.ResolvedDependencies {
 		if d.Name == "base-image" && d.Digest["sha256"] == hexd {
 			return bd.ExternalParameters.Pass, nil

@@ -142,6 +142,11 @@ image therefore fails, and publishing a changed build needs the old tag deleted
 by hand. Anything that needs a fixed input still pins the manifest digest, which
 is what pass2 and pass3 do with their base image.
 
+What is compared is the manifest digest. It covers the compressed layer, so it
+may change with the compressor, that of Go or of go-containerregistry (ggcr),
+even when the tree is the same; `--no-replace` then refuses. `verify-repro`
+compares entries and the diffID, which the compressor does not change.
+
 Differences from live-bootstrap's own `bwrap.yml`, on purpose: the passes run
 without `--build-kernels` (the published rootfs has no kernel or bootloader, only
 the userland), the distfiles come from the published mirror and never from
@@ -197,11 +202,15 @@ with provenance). Nothing built for aarch64 runs in these jobs; the native
 rebuild on an arm runner is the next step.
 
 The workflow refuses a base that is not the fixed point
-(`image pull --require-fixed-point`: a signed attestation must say the image was
-built from itself), checks every ELF file of the sysroot
+(`image pull --require-fixed-point seed3`: a signed attestation must say that
+pass seed3, at the live-bootstrap commit the tag names, built the image from
+itself), checks every ELF file of the sysroot
 (`seedtool elf check --dir <root>/seed1/sysroot --machine aarch64 --min-files 500`),
 and two replay jobs without the signing key rebuild both images and compare them
 with what was published. See DESIGN.md (M5).
+
+Every job that uses `.github/actions/lb-setup` installs bubblewrap at one pinned
+version. When Ubuntu supersedes it, all those jobs fail until the pin is bumped.
 
 ## Replay it yourself
 
