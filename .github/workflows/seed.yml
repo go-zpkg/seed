@@ -161,6 +161,7 @@ jobs:
         run: >
           "$RUNNER_TEMP/seedtool" publish
           --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}
+          --no-replace
           --dir live-bootstrap/target
           --predicate "$RUNNER_TEMP/predicate.json"
           --digest-out "$GITHUB_OUTPUT"
@@ -245,6 +246,7 @@ jobs:
         run: >
           "$RUNNER_TEMP/seedtool" publish
           --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-pass2
+          --no-replace
           --dir live-bootstrap/target
           --predicate "$RUNNER_TEMP/predicate.json"
           --digest-out "$GITHUB_OUTPUT"
@@ -334,6 +336,7 @@ jobs:
         run: >
           "$RUNNER_TEMP/seedtool" publish
           --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-pass3
+          --no-replace
           --dir live-bootstrap/target
           --predicate "$RUNNER_TEMP/predicate.json"
           --digest-out "$GITHUB_OUTPUT"

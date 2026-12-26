@@ -135,10 +135,12 @@ signing key either way), so a resumed `start-at=pass3` run needs no upstream
 either once that tag exists. The submodule status is then read from the pulled
 tree, and provenance refuses a submodule that is not at its recorded commit.
 
-The three rootfs tags are **mutable**: a re-run of the chain publishes a new
-build under the same tag (the build is meant to reproduce, so the layer digest
-should not change; the manifest digest may). Anything that needs a fixed input
-pins the manifest digest, which is what pass2 and pass3 do with their base image.
+The rootfs tags are not replaced: every rootfs publish uses
+`publish --no-replace`, which passes when the tag already names the same digest
+and refuses when it names another one. A re-run that does not rebuild the same
+image therefore fails, and publishing a changed build needs the old tag deleted
+by hand. Anything that needs a fixed input still pins the manifest digest, which
+is what pass2 and pass3 do with their base image.
 
 Differences from live-bootstrap's own `bwrap.yml`, on purpose: the passes run
 without `--build-kernels` (the published rootfs has no kernel or bootloader, only
@@ -192,7 +194,14 @@ an aarch64 glibc 2.41 sysroot with a base userland, binutils 2.41 and gcc
 and `seed1/stage2.sh` with `SEED_ARCH=aarch64` and publishes
 `ghcr.io/go-zpkg/seed0:lb-<commit>-cross-aarch64` and `-stage2-aarch64` (signed,
 with provenance). Nothing built for aarch64 runs in these jobs; the native
-rebuild on an arm runner is the next step. See DESIGN.md (M5).
+rebuild on an arm runner is the next step.
+
+The workflow refuses a base that is not the fixed point
+(`image pull --require-fixed-point`: a signed attestation must say the image was
+built from itself), checks every ELF file of the sysroot
+(`seedtool elf check --dir <root>/seed1/sysroot --machine aarch64 --min-files 500`),
+and two replay jobs without the signing key rebuild both images and compare them
+with what was published. See DESIGN.md (M5).
 
 ## Replay it yourself
 

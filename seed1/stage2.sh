@@ -223,6 +223,8 @@ cross_sanity() {
 		grep -F '/lib/ld-linux-aarch64.so.1]' rl.txt
 	done
 	# readelf fails on the files that are not ELF; only what it could read counts.
+	# This sweep alone does not see an unreadable ELF file, or a sweep that read
+	# almost nothing: the workflow then runs `seedtool elf check`, which does.
 	find "$ROOT" -type f -exec readelf -h {} + >headers.txt 2>/dev/null || true
 	grep -E '^ *Machine:' headers.txt >machines.txt
 	echo "ELF headers read: $(grep -c . machines.txt)"
