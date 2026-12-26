@@ -266,6 +266,36 @@ Superseded first measure (offload VM, 32 cores, JOBS=24):
   4-core runner is expected to be 2 to 3 times slower; the jobs have a 300 min
   timeout.
 
+### M5: aarch64 (PR 1, the cross toolchain)
+
+`.github/workflows/aarch64.yml` (manual, `seed2-digest` input) cross-builds an
+`aarch64-seed-linux-gnu` toolchain and userland from the x86_64 side. It runs
+the two seed1 jobs that make a self-hosting sysroot, `cross.sh` then
+`stage2.sh`, with `SEED_ARCH=aarch64`, and publishes
+`seed0:lb-<commit>-cross-aarch64` and `-stage2-aarch64` (signed, with
+provenance). Both images are linux/amd64: an x86_64 root carrying an aarch64
+sysroot in `/seed1/sysroot`.
+
+The base image is the M4 fixed point (seed2 == seed3,
+`sha256:5a975a68edbe8e597dfbb77ff043b357bc6d45ccb91b2fcad3832c6bb3b8bbf3`),
+not seed1: it is the one image that reproduces itself from its own compilers.
+
+What `SEED_ARCH` changes:
+
+- the kernel headers are built with `ARCH=arm64`;
+- the 64-bit multilib line set to `lib` is `mabi.lp64=` in
+  `gcc/config/aarch64/t-aarch64-linux` (x86_64: `m64=` in
+  `i386/t-linux64`), and each script asserts that the edit took;
+- the loader is `/lib/ld-linux-aarch64.so.1` and the sysroot has no `lib64`.
+
+The scripts run nothing built for the target. They check that every ELF file of
+the final sysroot is AArch64, that the userland and the compilers ask for the
+loader above, and that the cross `g++` links a C++ program against the new
+libstdc++. That a native compiler in the sysroot actually runs is checked by the
+next step, the rebuild on an arm runner. (A one-off run of the sysroot under
+qemu user emulation, on an x86_64 build machine, compiled and ran a C++
+program with its own `g++`; it is not part of the workflow.)
+
 ## Not verified by the design review
 
 Guix comparison, Mes aarch64/TinyCC status, hex0 seed size, build times.

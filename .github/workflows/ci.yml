@@ -39,6 +39,15 @@ jobs:
       - run: go test ./internal/seed -run '^$' -fuzz '^FuzzParsePins$' -fuzztime 30s
       - run: go test ./internal/seed -run '^$' -fuzz '^FuzzVerifySig$' -fuzztime 30s
 
+  # M5 (DESIGN.md): the native aarch64 rebuild needs a hosted arm64 runner. This
+  # job says whether one takes jobs for this repository, and what it has.
+  arm64-runner:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - run: test "$(uname -m)" = aarch64
+      - run: uname -m && nproc && df -h / "$RUNNER_TEMP"
+
   govulncheck:
     runs-on: ubuntu-24.04
     steps:

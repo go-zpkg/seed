@@ -8,8 +8,9 @@
 #   /in/s1src    the verified seed1-sources (coreutils, findutils: not in the mirror
 #                in a buildable form); the mirror is tried first
 #
-# The sysroot ($S/sysroot) is merged-usr with the x86_64 loader at
-# /lib64/ld-linux-x86-64.so.2; it is the root of the next stage. Sources and build
+# The sysroot ($S/sysroot) is merged-usr, for $SEED_ARCH (default x86_64, loader at
+# /lib64/ld-linux-x86-64.so.2; aarch64, DESIGN.md M5, at
+# /lib/ld-linux-aarch64.so.1); it is the root of the next stage. Sources and build
 # trees are removed at the end: the layer holds results only.
 set -eu
 
@@ -17,7 +18,17 @@ JOBS=${JOBS:-4}
 S=/seed1
 SRC=$S/src
 BLD=$S/build
-TGT=x86_64-seed-linux-gnu
+# The target, as in cross.sh.
+SEED_ARCH=${SEED_ARCH:-x86_64}
+case $SEED_ARCH in
+x86_64) T_LINUX=i386/t-linux64 ABI=m64= ;;
+aarch64) T_LINUX=aarch64/t-aarch64-linux ABI=mabi.lp64= ;;
+*)
+	echo "unknown SEED_ARCH $SEED_ARCH" >&2
+	exit 1
+	;;
+esac
+TGT=$SEED_ARCH-seed-linux-gnu
 TOOLS=$S/tools
 ROOT=$S/sysroot
 GCCV=15.2.0
@@ -92,9 +103,10 @@ prepare() {
 	mkdir -p "$SRC" "$BLD"
 	mkdir -p "$ROOT/etc" "$ROOT/var" "$ROOT/tmp" "$ROOT/proc" "$ROOT/dev" "$ROOT/sys" "$ROOT/root"
 	chmod 1777 "$ROOT/tmp"
-	# The loader's absolute name is /lib64/ld-linux-x86-64.so.2 (merged-usr).
+	# The x86_64 loader's absolute name is /lib64/ld-linux-x86-64.so.2
+	# (merged-usr); aarch64 has no lib64.
 	rm -rf "$ROOT/lib64"
-	ln -s usr/lib "$ROOT/lib64"
+	if [ "$SEED_ARCH" = x86_64 ]; then ln -s usr/lib "$ROOT/lib64"; fi
 }
 
 libstdcxx() {
@@ -180,8 +192,9 @@ gcc2() {
 	ln -sfn "$SRC/gmp-6.2.1" "$g/gmp"
 	ln -sfn "$SRC/mpfr-4.1.0" "$g/mpfr"
 	ln -sfn "$SRC/mpc-1.2.1" "$g/mpc"
-	# x86_64 libraries go in lib, not lib64 (LFS 6.18).
-	sed -e '/m64=/s/lib64/lib/' -i.orig "$g/gcc/config/i386/t-linux64"
+	# 64-bit libraries go in lib, not lib64 (LFS 6.18).
+	sed -e "/$ABI/s/lib64/lib/" -i.orig "$g/gcc/config/$T_LINUX"
+	grep -q -F "$ABI../lib\$(" "$g/gcc/config/$T_LINUX"
 	fresh gcc2
 	mkdir -p "$TGT/libgcc"
 	"$g/configure" --build="$BUILD" --host="$TGT" --target="$TGT" \
@@ -195,7 +208,41 @@ gcc2() {
 	ln -sf gcc "$ROOT/usr/bin/cc"
 }
 
+# cross_sanity: the checks for a target whose binaries cannot run here. Every
+# ELF file in the sysroot, objects and archive members included, must be for the
+# target: one build-host binary that slipped in would only fail on the target.
+cross_sanity() {
+	cd "$BLD"
+	printf '#include <iostream>\nint main(){std::cout<<"ok\\n";}\n' >d.cc
+	"$TGT-g++" d.cc -o d.cc.out -L"$ROOT/usr/lib" -lgcc_s
+	readelf -l d.cc.out >rl.txt
+	grep -F '/lib/ld-linux-aarch64.so.1]' rl.txt
+	local f
+	for f in usr/bin/bash usr/bin/gcc usr/bin/g++ usr/bin/ld usr/bin/make; do
+		readelf -l "$ROOT/$f" >rl.txt
+		grep -F '/lib/ld-linux-aarch64.so.1]' rl.txt
+	done
+	# readelf fails on the files that are not ELF; only what it could read counts.
+	find "$ROOT" -type f -exec readelf -h {} + >headers.txt 2>/dev/null || true
+	grep -E '^ *Machine:' headers.txt >machines.txt
+	echo "ELF headers read: $(grep -c . machines.txt)"
+	if grep -v -F 'AArch64' machines.txt; then
+		echo "not every ELF file of the sysroot is AArch64" >&2
+		return 1
+	fi
+	test ! -e "$ROOT/usr/lib64"
+	test ! -e "$ROOT/lib64"
+	test -e "$ROOT/usr/lib/libgcc_s.so.1"
+	test -d "$ROOT/usr/include/c++/$GCCV"
+	rm -f d.cc d.cc.out rl.txt headers.txt machines.txt
+	rm -rf "$ROOT/tools"
+}
+
 sanity() {
+	if [ "$SEED_ARCH" != x86_64 ]; then
+		cross_sanity
+		return
+	fi
 	cd "$BLD"
 	echo 'int main(void){return 0;}' >dummy.c
 	"$TGT-gcc" -xc dummy.c -o dummy

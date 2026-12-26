@@ -184,6 +184,16 @@ gcc 15.2.0 pass 3 (`seed1/native.sh`, recipe `seed1/toolchain.sh`, shared with
 `seed1/seed2.sh`) and seed2.sh builds under seed1's own paths (`/seed1`). See
 DESIGN.md (M4) for the measures.
 
+### aarch64 cross toolchain (M5, first step)
+
+`.github/workflows/aarch64.yml` (manual, `seed2-digest` input) builds, offline,
+an aarch64 glibc 2.41 sysroot with a base userland, binutils 2.41 and gcc
+15.2.0 from inside the published x86_64 fixed point. It runs `seed1/cross.sh`
+and `seed1/stage2.sh` with `SEED_ARCH=aarch64` and publishes
+`ghcr.io/go-zpkg/seed0:lb-<commit>-cross-aarch64` and `-stage2-aarch64` (signed,
+with provenance). Nothing built for aarch64 runs in these jobs; the native
+rebuild on an arm runner is the next step. See DESIGN.md (M5).
+
 ## Replay it yourself
 
 You need a Linux x86-64 machine with `bubblewrap` and unprivileged user
