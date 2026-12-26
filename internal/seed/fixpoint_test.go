@@ -17,13 +17,27 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/static"
 )
 
+// lbc is the live-bootstrap commit of the test tags and statements.
+var lbc = strings.Repeat("c", 40)
+
 // selfStatement signs a statement about repo@subject built from base.
 func selfStatement(t *testing.T, kp *sign.Keypair, repo, subject, base string) []byte {
 	t.Helper()
+	return passStatement(t, kp, repo, subject, "seed3", lbc, base)
+}
+
+// passStatement signs a statement of the pass of commit about repo@subject, with
+// one base-image entry per base.
+func passStatement(t *testing.T, kp *sign.Keypair, repo, subject, pass, commit string, bases ...string) []byte {
+	t.Helper()
+	deps := []any{map[string]any{"name": "distfiles", "digest": map[string]any{"sha256": subject}}}
+	for _, b := range bases {
+		deps = append(deps, map[string]any{"name": "base-image", "digest": map[string]any{"sha256": b}})
+	}
 	env, err := Envelope(kp, repo, v1.Hash{Algorithm: "sha256", Hex: subject}, map[string]any{
 		"buildDefinition": map[string]any{
-			"externalParameters":   map[string]any{"pass": "seed3"},
-			"resolvedDependencies": []any{map[string]any{"name": "base-image", "digest": map[string]any{"sha256": base}}},
+			"externalParameters":   map[string]any{"pass": pass, "liveBootstrapCommit": commit},
+			"resolvedDependencies": deps,
 		},
 	})
 	if err != nil {
@@ -51,6 +65,7 @@ func TestCheckFixedPoint(t *testing.T) {
 	host := regHost(t, nil)
 	hexd, parent := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	digest := "sha256:" + hexd
+	tag := "lb-" + lbc + "-seed2"
 	push := func(t *testing.T, repo string, adds ...mutate.Addendum) string {
 		t.Helper()
 		r, err := name.NewRepository(host + "/" + repo)
@@ -64,7 +79,7 @@ func TestCheckFixedPoint(t *testing.T) {
 		if err := remote.Write(r.Tag("sha256-"+hexd+".att"), img); err != nil {
 			t.Fatal(err)
 		}
-		return r.Name() + ":t"
+		return r.Name() + ":" + tag
 	}
 	repo := func(n string) string { return host + "/" + n }
 	pin := kp.PublicKeyString()
@@ -73,7 +88,7 @@ func TestCheckFixedPoint(t *testing.T) {
 	ref := push(t, "o/ok",
 		dsse(string(selfStatement(t, kp, repo("o/ok"), hexd, parent))),
 		dsse(string(selfStatement(t, kp, repo("o/ok"), hexd, hexd))))
-	pass, err := CheckFixedPoint(ref, pin, digest, nil)
+	pass, err := CheckFixedPoint(ref, pin, digest, "seed3", nil)
 	if err != nil || pass != "seed3" {
 		t.Fatalf("pass %q, %v", pass, err)
 	}
@@ -93,27 +108,41 @@ func TestCheckFixedPoint(t *testing.T) {
 		{"statement", "statement:", signed(kp, InTotoPayloadType, "[]")},
 		{"predicate", "predicate type", signed(kp, InTotoPayloadType, `{"predicateType":"x"}`)},
 		{"base64", "payload:", []byte(`{"payloadType":"` + InTotoPayloadType + `","payload":"!"}`)},
+		{"otherpass", `made by pass "pass3", not "seed3"`, passStatement(t, kp, repo("o/otherpass"), hexd, "pass3", lbc, hexd)},
+		{"nopass", `made by pass "", not "seed3"`, passStatement(t, kp, repo("o/nopass"), hexd, "", lbc, hexd)},
+		{"commit", "live-bootstrap commit", passStatement(t, kp, repo("o/commit"), hexd, "seed3", strings.Repeat("d", 40), hexd)},
+		{"twobases", "2 base-image entries", passStatement(t, kp, repo("o/twobases"), hexd, "seed3", lbc, parent, hexd)},
+		{"nobase", "0 base-image entries", passStatement(t, kp, repo("o/nobase"), hexd, "seed3", lbc)},
 	} {
 		ref := push(t, "o/"+c.n, dsse(string(c.env)))
-		_, err := CheckFixedPoint(ref, pin, digest, nil)
+		_, err := CheckFixedPoint(ref, pin, digest, "seed3", nil)
 		if !errors.Is(err, ErrNotFixedPoint) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want %q", c.n, err, c.want)
 		}
 	}
 
-	if _, err := CheckFixedPoint(repo("o/none")+":t", pin, digest, nil); !errors.Is(err, ErrNotFixedPoint) || !strings.Contains(err.Error(), "no attestation") {
+	// The caller must name a pass, and the tag a live-bootstrap commit.
+	if _, err := CheckFixedPoint(ref, pin, digest, "", nil); err == nil || !strings.Contains(err.Error(), "no pass name") {
+		t.Errorf("no pass name: %v", err)
+	}
+	for _, bad := range []string{"t", "lb-short-seed2", "xx-" + lbc + "-seed2", lbc} {
+		if _, err := CheckFixedPoint(repo("o/ok")+":"+bad, pin, digest, "seed3", nil); err == nil || !strings.Contains(err.Error(), "does not name a live-bootstrap commit") {
+			t.Errorf("tag %s: %v", bad, err)
+		}
+	}
+	if _, err := CheckFixedPoint(repo("o/none")+":"+tag, pin, digest, "seed3", nil); !errors.Is(err, ErrNotFixedPoint) || !strings.Contains(err.Error(), "no attestation") {
 		t.Errorf("no attestation: %v", err)
 	}
 	// A layer that is not a DSSE envelope is no evidence.
 	media := push(t, "o/media", mutate.Addendum{Layer: static.NewLayer(selfStatement(t, kp, repo("o/media"), hexd, hexd), "text/plain")})
-	if _, err := CheckFixedPoint(media, pin, digest, nil); !errors.Is(err, ErrNotFixedPoint) || !strings.Contains(err.Error(), "media type") {
+	if _, err := CheckFixedPoint(media, pin, digest, "seed3", nil); !errors.Is(err, ErrNotFixedPoint) || !strings.Contains(err.Error(), "media type") {
 		t.Errorf("media type: %v", err)
 	}
 
 	// A bad reference or key is refused as such, before the registry is asked.
 	for _, c := range [][2]string{{"::", pin}, {ref, "nonsense"}} {
 		_, _, want := parseTrusted(c[0], c[1])
-		if _, err := CheckFixedPoint(c[0], c[1], digest, nil); want == nil || err == nil || err.Error() != want.Error() {
+		if _, err := CheckFixedPoint(c[0], c[1], digest, "seed3", nil); want == nil || err == nil || err.Error() != want.Error() {
 			t.Errorf("%v: %v, want %v", c, err, want)
 		}
 	}
@@ -121,7 +150,7 @@ func TestCheckFixedPoint(t *testing.T) {
 		{"nonsense", `digest "nonsense": cannot parse hash`},
 		{"sha512:" + strings.Repeat("a", 128), "only sha256 is supported"},
 	} {
-		_, err := CheckFixedPoint(ref, pin, c[0], nil)
+		_, err := CheckFixedPoint(ref, pin, c[0], "seed3", nil)
 		if err == nil || errors.Is(err, ErrNotFixedPoint) || !strings.Contains(err.Error(), c[1]) {
 			t.Errorf("%s: %v, want %q", c[0], err, c[1])
 		}
@@ -131,7 +160,7 @@ func TestCheckFixedPoint(t *testing.T) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer srv.Close()
-	_, err = CheckFixedPoint(strings.TrimPrefix(srv.URL, "http://")+"/o/r:t", pin, digest, nil)
+	_, err = CheckFixedPoint(strings.TrimPrefix(srv.URL, "http://")+"/o/r:"+tag, pin, digest, "seed3", nil)
 	if err == nil || errors.Is(err, ErrNotFixedPoint) {
 		t.Errorf("unreadable registry: %v", err)
 	}

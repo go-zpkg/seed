@@ -39,11 +39,14 @@ type openedFile interface {
 var openChecked = func(p string) (openedFile, error) { return os.Open(p) }
 
 // CheckELF requires every ELF file under dir, and every ELF member of an ar
-// archive under it, to be for machine. A file that starts with the ELF magic
-// and cannot be read as ELF is an error, as is an archive that cannot be
-// walked. Symlinks are not followed: what they name is visited in its place or
-// lies outside the tree. Fewer than minFiles ELF files is an error: a check
-// that found nothing has not checked.
+// archive under it, to be a 64-bit little-endian object for machine. A file
+// that starts with the ELF magic and cannot be read as ELF is an error, as is
+// an archive that cannot be walked, holds another archive or uses BSD long
+// names. Content is recognised by its magic only: an object in another format,
+// or inside a compressed or other container, is not looked at. Symlinks are
+// not followed: what they name is visited in its place or lies outside the
+// tree. Fewer than minFiles ELF files is an error: a check that found nothing
+// has not checked.
 func CheckELF(dir, machine string, minFiles int) (ELFCount, error) {
 	var n ELFCount
 	want, ok := machines[machine]
@@ -119,6 +122,11 @@ func checkMachine(r io.ReaderAt, want elf.Machine) error {
 	if f.Machine != want {
 		return fmt.Errorf("ELF file for %s, not %s", f.Machine, want)
 	}
+	// Both accepted machines are 64-bit little-endian; e_machine alone does
+	// not say so.
+	if f.Class != elf.ELFCLASS64 || f.Data != elf.ELFDATA2LSB {
+		return fmt.Errorf("ELF file is %s %s, not 64-bit little-endian", f.Class, f.Data)
+	}
 	return nil
 }
 
@@ -138,7 +146,20 @@ func checkArchive(r io.ReaderAt, size int64, want elf.Machine, n *ELFCount) erro
 		if err != nil || ml < 0 || ml > size-data {
 			return fmt.Errorf("archive: bad member size at %d", off)
 		}
+		// A BSD long name is stored in front of the member's content, which
+		// would hide what the member is.
+		if strings.HasPrefix(string(hdr[:16]), "#1/") {
+			return fmt.Errorf("archive: BSD long member name at %d", off)
+		}
 		m := io.NewSectionReader(r, data, ml)
+		magic := make([]byte, len(arMagic))
+		got, err := m.ReadAt(magic, 0)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return fmt.Errorf("archive: member at %d: %w", off, err)
+		}
+		if s := string(magic[:got]); s == arMagic || s == thinArMagic {
+			return fmt.Errorf("archive member at %d is itself an archive", off)
+		}
 		head := make([]byte, len(elfMagic))
 		if k, _ := m.ReadAt(head, 0); string(head[:k]) == elfMagic {
 			if err := checkMachine(m, want); err != nil {
