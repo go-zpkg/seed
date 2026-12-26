@@ -317,9 +317,11 @@ images already published do not move. The new image is published as
 reference runnable: the layer has the seed's own media type
 (`application/vnd.go-zpkg.seed.layer.v1.tar`), and in containerd v2.4.4
 `images.IsLayerType` (`core/images/mediatypes.go`) rejects that type first: the
-unpacker does not take the blob for a layer (`core/unpack/unpacker.go`), and
-`Image.Unpack` fails with "mismatched image rootfs and manifest layers"
-(`client/image.go`). Past that, `images.DiffCompression` refuses a type it does
+unpacker does not take the blob for a layer unless one of its configured
+platforms lists the type in `LayerTypes` (`core/unpack/unpacker.go`), and
+`Image.Unpack`, which asks `IsLayerType` alone, fails with "mismatched image
+rootfs and manifest layers" (`client/image.go`). Past that,
+`images.DiffCompression` refuses a type it does
 not know, so `diff.GetProcessor` (`core/diff/stream.go`) finds no processor
 unless one is configured (all read in the source, not run). What was run is
 `docker import` of a tar of the tree (below), not a pull of the image.
@@ -346,16 +348,27 @@ Measured once on a hosted `ubuntu-24.04-arm` runner (4 cores), branch run
 | `elf check` | 695 ELF files, 3674 archive members, all aarch64 |
 | `scratch.sh`, no network | ok |
 
-This run published nothing, so there is no digest to replay against: whether two
-runs give the same layer is not measured until `repro-native-aarch64` passes.
+This run published nothing. The published image and its replay are under
+"Replays" below.
 
-#### Checks around the two images (go-zpkg/seed#31)
+#### Checks around the three images (go-zpkg/seed#31)
 
 **Replays.** `repro-cross-aarch64` and `repro-stage2-aarch64`, like the replay
-jobs of `seed1.yml`, rebuild each image from the inputs the publishing job used
-and fail when `verify-repro` finds another layer. They hold no signing key, have
-no environment and can only read packages. Until a run of the workflow has
-passed them, nothing shows that the two aarch64 images are reproducible.
+jobs of `seed1.yml`, and `repro-native-aarch64` rebuild each image from the
+inputs the publishing job used and fail when `verify-repro` finds another layer.
+They hold no signing key, have no environment and can only read packages. Each
+of the three printed `verdict: IDENTICAL (every entry and the layer diffID
+agree)` on 2026-12-26, on branch `main`:
+
+| image | image digest, layer (sha256) | entries | replayed in run (`main` commit) |
+| --- | --- | --- | --- |
+| `-cross-aarch64` | `02bcf144c7d774890190ef6e5f558962e05696b25bf2b7ead35db83993e20c0c`, layer `ab6363ceecba427f6a70d165b85a9254eeac4fa6cf5a251afd467b5822c8d251` | 20358 | 52003179635 (`e1699a6`) and 52013626586 (`749c9cd`) |
+| `-stage2-aarch64` | `193cb03b4e5b5c2dd52bc61347c12fc6c93c68045d43797ecc4d4d07d7d6e3c3`, layer `d889802bda78942e99f057c330b2494f4d856736751e1aee4415d1495557a1b7` | 23272 | 52003179635 (`e1699a6`) and 52013626586 (`749c9cd`) |
+| `-seed1-aarch64` | `1a6b6e7c3b5d598459984150a8d620ba3e73d542c02d6464796f0c0c6570fc73`, layer `634dbe96358c0e6ef55e33997fc7a630e17f8f2faf6dd05e4947e0bfbe5a6b4f` | 16744 | 52013626586 (`749c9cd`) |
+
+The limits of this result: each replay ran on the same kind of hosted runner as
+its build, the runner image is not fixed, and the x86_64 base of the cross build
+is trusted from M4, not rebuilt by these jobs.
 
 **The base is the fixed point.** `image pull --require-fixed-point <pass>` reads
 the signed attestations of the given digest and requires one that says the image
@@ -366,11 +379,14 @@ statement (`_type`), claim this publisher's build type, a `builder.id` that is a
 workflow of `go-zpkg/seed` on `refs/heads/main` (any plain `<name>.yml`, so a
 second architecture's fixed point passes), and no `externalParameters` but the
 ones this publisher writes (`command`, `cores`, `liveBootstrapCommit`, `pass`).
-It must read the same to two decoders: a duplicate key, or a case-variant key
-that changes what `encoding/json` reads, is refused. A variant written before
-the exact key is accepted only where the exact value replaces it, as for a
-scalar; `encoding/json` merges some maps and lists into the exact value, and
-those are refused. The commit of the build scripts
+The statement is decoded twice, by `encoding/json`, which matches a key whatever
+its case, and by `encoding/json/v2`, which matches case exactly. It is refused
+when it has a duplicate key, when either decoder cannot decode it, or when the
+two end with different values for the fields the check reads. Nothing else about
+a case-variant key is checked: `"ExternalParameters":{"evil":1}` beside the
+exact `externalParameters` passes and `evil` is not reported, although a reader
+that ignores case could see it. Writing one takes the signing key. The commit of
+the build scripts
 (the `workflow-scripts` dependency) is recorded and not checked. That is what
 the fixed point is, observed: a pass whose input and output are one image. It
 needs no digest, pass name or registry written in Go code, and it follows the chain when
