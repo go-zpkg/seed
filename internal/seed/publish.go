@@ -208,9 +208,10 @@ type Target struct {
 	// another digest (ErrTagDiffers); a registry that cannot say refuses too.
 	// The same digest goes through, so a rerun of a reproducible build passes.
 	NoReplace bool
-	// Platform, when set, is written in the image config as "linux/<arch>",
-	// so that a runtime can select and run the image. Empty leaves the config
-	// without one, which keeps the digest of the images published so far.
+	// Platform, when set, is written in the image config as "linux/<arch>".
+	// It describes the content; it does not make the image runnable, since the
+	// layer keeps PayloadMediaType. Empty leaves the config without one, which
+	// keeps the digest of the images published so far.
 	Platform string
 	Remote   []remote.Option
 }

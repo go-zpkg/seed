@@ -313,7 +313,13 @@ signing key and compares.
 **Platform.** `seedtool publish` writes no platform in the image config unless
 `--platform` is given (`linux/amd64` or `linux/arm64`), so the digests of the
 images already published do not move. The new image is published as
-`linux/arm64`: its root is aarch64 and a runtime can run it directly.
+`linux/arm64`, which says what its root is. It does not make the published
+reference runnable: the layer has the seed's own media type
+(`application/vnd.go-zpkg.seed.layer.v1.tar`), and in containerd v2.4.4
+`images.DiffCompression` (`core/images/mediatypes.go`) refuses a type it does
+not know, so `diff.GetProcessor` (`core/diff/stream.go`) finds no processor
+unless one is configured (read in the source, not run). What was run is
+`docker import` of a tar of the tree (below), not a pull of the image.
 
 **Alone.** Before anything is published, the tree is imported as a container
 image of its own (`docker import`, nothing under it) and run with
