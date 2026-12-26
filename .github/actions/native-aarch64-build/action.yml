@@ -47,10 +47,16 @@ runs:
         --ref-out "$RUNNER_TEMP/mirror.ref"
     - name: mount points in the sysroot
       shell: bash
-      # These run on the host, inside a pulled tree: an `in` it already holds,
-      # a symlink (dangling or not) included, could lead the writes elsewhere.
+      # These run on the host, inside a pulled tree: a symlinked seed1 or
+      # sysroot, or an `in` it already holds (a symlink, dangling or not,
+      # included), could lead the writes elsewhere.
       run: |
-        in="$RUNNER_TEMP/root/seed1/sysroot/in"
+        sysroot="$RUNNER_TEMP/root/seed1/sysroot"
+        if test -L "$RUNNER_TEMP/root/seed1" || test -L "$sysroot"; then
+          echo "::error::seed1 or sysroot of the pulled tree is a symlink"
+          exit 1
+        fi
+        in="$sysroot/in"
         if test -e "$in" || test -L "$in"; then
           echo "::error::the pulled sysroot already holds /in"
           exit 1

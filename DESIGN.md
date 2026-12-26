@@ -316,9 +316,12 @@ images already published do not move. The new image is published as
 `linux/arm64`, which says what its root is. It does not make the published
 reference runnable: the layer has the seed's own media type
 (`application/vnd.go-zpkg.seed.layer.v1.tar`), and in containerd v2.4.4
-`images.DiffCompression` (`core/images/mediatypes.go`) refuses a type it does
+`images.IsLayerType` (`core/images/mediatypes.go`) rejects that type first: the
+unpacker does not take the blob for a layer (`core/unpack/unpacker.go`), and
+`Image.Unpack` fails with "mismatched image rootfs and manifest layers"
+(`client/image.go`). Past that, `images.DiffCompression` refuses a type it does
 not know, so `diff.GetProcessor` (`core/diff/stream.go`) finds no processor
-unless one is configured (read in the source, not run). What was run is
+unless one is configured (all read in the source, not run). What was run is
 `docker import` of a tar of the tree (below), not a pull of the image.
 
 **Alone.** Before anything is published, the tree is imported as a container
