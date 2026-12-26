@@ -206,7 +206,26 @@ type Target struct {
 	// another digest (ErrTagDiffers); a registry that cannot say refuses too.
 	// The same digest goes through, so a rerun of a reproducible build passes.
 	NoReplace bool
-	Remote    []remote.Option
+	// Platform, when set, is written in the image config as "linux/<arch>",
+	// so that a runtime can select and run the image. Empty leaves the config
+	// without one, which keeps the digest of the images published so far.
+	Platform string
+	Remote   []remote.Option
+}
+
+// ErrPlatform refuses a Platform that no seed is built for.
+var ErrPlatform = errors.New("platform must be empty, linux/amd64 or linux/arm64")
+
+// withPlatform records platform in the image config.
+func withPlatform(img v1.Image, platform string) v1.Image {
+	if platform == "" {
+		return img
+	}
+	// The config of an image built in memory from empty.Image cannot fail to
+	// read or to replace.
+	cf := impossible(img.ConfigFile()).DeepCopy()
+	cf.OS, cf.Architecture, _ = strings.Cut(platform, "/")
+	return impossible(mutate.ConfigFile(img, cf))
 }
 
 // DefaultAuth reads OCI_USERNAME / OCI_PASSWORD (set only on the publishing
@@ -243,6 +262,11 @@ func Publish(t Target, payloadFile string, predicate map[string]any, keyText str
 	if !ok {
 		return Published{}, fmt.Errorf("reference %q must carry a tag", t.Ref)
 	}
+	switch t.Platform {
+	case "", "linux/amd64", "linux/arm64":
+	default:
+		return Published{}, fmt.Errorf("%q: %w", t.Platform, ErrPlatform)
+	}
 	if t.NoOverwrite {
 		if _, exists, err := resolveTag(tag, t.Remote); err != nil {
 			return Published{}, err
@@ -256,7 +280,7 @@ func Publish(t Target, payloadFile string, predicate map[string]any, keyText str
 	}
 	// tarball.LayerFromFile measured the layer eagerly, so appending it cannot fail.
 	img := impossible(mutate.AppendLayers(mutate.MediaType(empty.Image, types.OCIManifestSchema1), layer))
-	img = mutate.ConfigMediaType(img, "application/vnd.oci.image.config.v1+json")
+	img = mutate.ConfigMediaType(withPlatform(img, t.Platform), "application/vnd.oci.image.config.v1+json")
 	if t.Source != "" {
 		img = mutate.Annotations(img, map[string]string{SourceAnnotation: t.Source}).(v1.Image)
 	}
