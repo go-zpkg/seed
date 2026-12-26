@@ -1,8 +1,11 @@
 package seed
 
 import (
+	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -85,17 +88,53 @@ func TestCheckELF(t *testing.T) {
 		}
 	}
 
-	if _, err := CheckELF(good, "riscv64", 1); err == nil {
-		t.Error("unknown machine accepted")
+	if _, err := CheckELF(good, "riscv64", 1); err == nil || !strings.Contains(err.Error(), `unknown machine "riscv64"`) {
+		t.Errorf("unknown machine: %v", err)
 	}
 	if _, err := CheckELF(good, "aarch64", 0); err == nil {
 		t.Error("a minimum of zero accepted")
 	}
-	if _, err := CheckELF(filepath.Join(good, "absent"), "aarch64", 1); err == nil {
-		t.Error("an absent tree accepted")
+	if _, err := CheckELF(filepath.Join(good, "absent"), "aarch64", 1); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("absent tree: %v", err)
 	}
-	if _, err := CheckELF(filepath.Join(good, "etc", "text"), "aarch64", 1); err == nil {
-		t.Error("a file as the tree accepted")
+	// Not even a file that would pass on its own is a tree.
+	for _, p := range []string{"etc/text", "usr/bin/a"} {
+		if _, err := CheckELF(filepath.Join(good, p), "aarch64", 1); err == nil || !strings.Contains(err.Error(), "is not a directory") {
+			t.Errorf("%s as the tree: %v", p, err)
+		}
+	}
+}
+
+// badReads serves data and then, from offset at on, the error err.
+type badReads struct {
+	data []byte
+	at   int64
+	err  error
+}
+
+func (f badReads) ReadAt(p []byte, off int64) (int, error) {
+	if off >= f.at {
+		return 0, f.err
+	}
+	return bytes.NewReader(f.data).ReadAt(p, off)
+}
+
+func (f badReads) Stat() (fs.FileInfo, error) { return nil, f.err }
+
+// A read that fails is reported as itself, not judged by what it left behind.
+func TestCheckELFReadErrors(t *testing.T) {
+	boom := errors.New("boom")
+	var n ELFCount
+	arm := machines["aarch64"]
+	if err := checkOpenELF(badReads{err: boom}, arm, &n); !errors.Is(err, boom) {
+		t.Errorf("stat: %v", err)
+	}
+	if err := checkObject(badReads{err: boom}, 8, arm, &n); !errors.Is(err, boom) {
+		t.Errorf("magic: %v", err)
+	}
+	ar := []byte(arMagic + member("a.o/", tinyELF(183)))
+	if err := checkObject(badReads{data: ar, at: 8, err: boom}, int64(len(ar)), arm, &n); !errors.Is(err, boom) {
+		t.Errorf("archive header: %v", err)
 	}
 }
 
@@ -112,8 +151,8 @@ func TestCheckELFUnreadable(t *testing.T) {
 		}
 		_, err := CheckELF(dir, "aarch64", 1)
 		_ = os.Chmod(p, 0o755)
-		if err == nil {
-			t.Errorf("unreadable %s accepted", name)
+		if !errors.Is(err, fs.ErrPermission) {
+			t.Errorf("unreadable %s: %v", name, err)
 		}
 	}
 }

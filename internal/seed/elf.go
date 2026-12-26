@@ -62,11 +62,7 @@ func CheckELF(dir, machine string, minFiles int) (ELFCount, error) {
 			return err
 		}
 		defer f.Close()
-		fi, err := f.Stat()
-		if err != nil {
-			return err
-		}
-		if err := checkObject(f, fi.Size(), want, &n); err != nil {
+		if err := checkOpenELF(f, want, &n); err != nil {
 			return fmt.Errorf("%s: %w", p, err)
 		}
 		return nil
@@ -78,6 +74,21 @@ func CheckELF(dir, machine string, minFiles int) (ELFCount, error) {
 		return n, fmt.Errorf("%s: %d ELF files, fewer than the minimum %d", dir, n.Files, minFiles)
 	}
 	return n, nil
+}
+
+// statReaderAt is what checkOpenELF needs of an *os.File.
+type statReaderAt interface {
+	io.ReaderAt
+	Stat() (fs.FileInfo, error)
+}
+
+// checkOpenELF judges one open regular file.
+func checkOpenELF(f statReaderAt, want elf.Machine, n *ELFCount) error {
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	return checkObject(f, fi.Size(), want, n)
 }
 
 // checkObject judges one regular file by its magic.

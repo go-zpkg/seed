@@ -86,7 +86,9 @@ func TestCheckFixedPoint(t *testing.T) {
 		{"wrongkey", "no signature verifies", selfStatement(t, other, repo("o/wrongkey"), hexd, hexd)},
 		{"subject", "subject is not", selfStatement(t, kp, repo("o/subject"), parent, hexd)},
 		{"elsewhere", "subject is not", selfStatement(t, kp, repo("o/ok"), hexd, hexd)},
-		{"envelope", "envelope", []byte("not json")},
+		// The repository is named after the case, so a want must not be a word
+		// that the name alone would satisfy.
+		{"notjson", "envelope: ", []byte("not json")},
 		{"type", "payload type", signed(kp, "text/plain", "{}")},
 		{"statement", "statement:", signed(kp, InTotoPayloadType, "[]")},
 		{"predicate", "predicate type", signed(kp, InTotoPayloadType, `{"predicateType":"x"}`)},
@@ -108,14 +110,20 @@ func TestCheckFixedPoint(t *testing.T) {
 		t.Errorf("media type: %v", err)
 	}
 
-	for _, c := range [][3]string{
-		{"::", pin, digest},
-		{ref, "nonsense", digest},
-		{ref, pin, "nonsense"},
-		{ref, pin, "sha512:" + strings.Repeat("a", 128)},
+	// A bad reference or key is refused as such, before the registry is asked.
+	for _, c := range [][2]string{{"::", pin}, {ref, "nonsense"}} {
+		_, _, want := parseTrusted(c[0], c[1])
+		if _, err := CheckFixedPoint(c[0], c[1], digest, nil); want == nil || err == nil || err.Error() != want.Error() {
+			t.Errorf("%v: %v, want %v", c, err, want)
+		}
+	}
+	for _, c := range [][2]string{
+		{"nonsense", `digest "nonsense": cannot parse hash`},
+		{"sha512:" + strings.Repeat("a", 128), "only sha256 is supported"},
 	} {
-		if _, err := CheckFixedPoint(c[0], c[1], c[2], nil); err == nil {
-			t.Errorf("accepted %v", c)
+		_, err := CheckFixedPoint(ref, pin, c[0], nil)
+		if err == nil || errors.Is(err, ErrNotFixedPoint) || !strings.Contains(err.Error(), c[1]) {
+			t.Errorf("%s: %v, want %q", c[0], err, c[1])
 		}
 	}
 	// A registry that cannot answer is an error, not an answer.
