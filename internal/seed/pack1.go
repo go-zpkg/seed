@@ -96,16 +96,22 @@ type PackCreator func(project, version string) (io.WriteCloser, error)
 // dirCreator creates the tarballs under outDir, refusing to overwrite one.
 func dirCreator(outDir string) PackCreator {
 	return func(project, version string) (io.WriteCloser, error) {
-		return createNew(filepath.Join(outDir, filepath.FromSlash(project), "v"+version+".tar.gz"))
+		p := filepath.Join(outDir, filepath.FromSlash(project), "v"+version+".tar.gz")
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return nil, err
+		}
+		return os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	}
 }
 
-// createNew makes p's directory and creates p, refusing to overwrite it.
-func createNew(p string) (io.WriteCloser, error) {
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return nil, err
+// readLinkerScript reads the bounded body of the linker script name, naming it
+// in the error.
+func readLinkerScript(r io.Reader, name string) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, maxLinkerScript+1))
+	if err != nil {
+		return nil, fmt.Errorf("%q: %w", name, err)
 	}
-	return os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	return b, nil
 }
 
 // Pack1With is Pack1 over any destination. Every tar WriteHeader and Write
@@ -264,9 +270,9 @@ func Pack1With(r io.Reader, rules []Pack1Rule, create PackCreator) (*Pack1Report
 			// make this process hold a file in memory, and no other file that
 			// merely mentions "GNU ld script" is altered.
 			if linkerScripts[rel] && h.Size <= maxLinkerScript {
-				body, err := io.ReadAll(io.LimitReader(tr, maxLinkerScript+1))
+				body, err := readLinkerScript(tr, name)
 				if err != nil {
-					return fail(fmt.Errorf("%q: %w", name, err))
+					return fail(err)
 				}
 				if rewritten, changed := RelocateLinkerScript(body); changed {
 					body = rewritten

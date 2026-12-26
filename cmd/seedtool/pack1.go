@@ -41,7 +41,13 @@ func pack1Cmd(getenv func(string) string, pin string) *cobra.Command {
 			// The layer digest is checked when the stream is read to its end
 			// (Drain). The tarballs are staged and land in --out only when the
 			// split AND that check both succeeded.
-			rep, err := seed.Pack1Staged(p.R, seed.Seed1Rules, out, p.Drain)
+			drain := func() error {
+				if err := p.Drain(); err != nil {
+					return err
+				}
+				return nil
+			}
+			rep, err := seed.Pack1Staged(p.R, seed.Seed1Rules, out, drain)
 			if err != nil {
 				if rep != nil && unclaimedOut != "" {
 					// One quoted name per line: the names are not yet verified
