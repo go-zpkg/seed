@@ -30,15 +30,26 @@ func selfStatement(t *testing.T, kp *sign.Keypair, repo, subject, base string) [
 // one base-image entry per base.
 func passStatement(t *testing.T, kp *sign.Keypair, repo, subject, pass, commit string, bases ...string) []byte {
 	t.Helper()
+	return builtStatement(t, kp, repo, subject, pass, commit, BuildType, mainBuilder, bases...)
+}
+
+// mainBuilder is the builder.id of a run of the publishing workflow.
+const mainBuilder = "go-zpkg/seed/.github/workflows/seed2.yml@refs/heads/main"
+
+// builtStatement is passStatement with the build type and builder to claim.
+func builtStatement(t *testing.T, kp *sign.Keypair, repo, subject, pass, commit, buildType, builder string, bases ...string) []byte {
+	t.Helper()
 	deps := []any{map[string]any{"name": "distfiles", "digest": map[string]any{"sha256": subject}}}
 	for _, b := range bases {
 		deps = append(deps, map[string]any{"name": "base-image", "digest": map[string]any{"sha256": b}})
 	}
 	env, err := Envelope(kp, repo, v1.Hash{Algorithm: "sha256", Hex: subject}, map[string]any{
 		"buildDefinition": map[string]any{
+			"buildType":            buildType,
 			"externalParameters":   map[string]any{"pass": pass, "liveBootstrapCommit": commit},
 			"resolvedDependencies": deps,
 		},
+		"runDetails": map[string]any{"builder": map[string]any{"id": builder}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -113,6 +124,14 @@ func TestCheckFixedPoint(t *testing.T) {
 		{"commit", "live-bootstrap commit", passStatement(t, kp, repo("o/commit"), hexd, "seed3", strings.Repeat("d", 40), hexd)},
 		{"twobases", "2 base-image entries", passStatement(t, kp, repo("o/twobases"), hexd, "seed3", lbc, parent, hexd)},
 		{"nobase", "0 base-image entries", passStatement(t, kp, repo("o/nobase"), hexd, "seed3", lbc)},
+		{"recipe", `build type "other"`, builtStatement(t, kp, repo("o/recipe"), hexd, "seed3", lbc, "other", mainBuilder, hexd)},
+		{"fork", "is not a workflow of", builtStatement(t, kp, repo("o/fork"), hexd, "seed3", lbc, BuildType, "other/seed/.github/workflows/seed2.yml@refs/heads/main", hexd)},
+		{"branch", "is not a workflow of", builtStatement(t, kp, repo("o/branch"), hexd, "seed3", lbc, BuildType, builderPrefix+"seed2.yml@refs/heads/x", hexd)},
+		{"atbranch", "is not a workflow of", builtStatement(t, kp, repo("o/atbranch"), hexd, "seed3", lbc, BuildType, builderPrefix+"seed2.yml@refs/heads/x@refs/heads/main", hexd)},
+		{"subdir", "is not a workflow of", builtStatement(t, kp, repo("o/subdir"), hexd, "seed3", lbc, BuildType, builderPrefix+"x/seed2.yml@refs/heads/main", hexd)},
+		{"twice", "duplicate object member name", signed(kp, InTotoPayloadType, `{"predicateType":"x","predicateType":"x"}`)},
+		{"varianttype", "statement: json: cannot unmarshal", signed(kp, InTotoPayloadType, `{"PredicateType":5}`)},
+		{"variant", "case-variant key", signed(kp, InTotoPayloadType, `{"predicateType":"x","PredicateType":"y"}`)},
 	} {
 		ref := push(t, "o/"+c.n, dsse(string(c.env)))
 		_, err := CheckFixedPoint(ref, pin, digest, "seed3", nil)

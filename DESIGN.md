@@ -352,8 +352,14 @@ passed them, nothing shows that the two aarch64 images are reproducible.
 the signed attestations of the given digest and requires one that says the image
 was built from that same digest (its one `base-image` entry equals the subject),
 by the pass the caller names (`seed3` in the workflow), at the live-bootstrap
-commit the pulled tag names. That is what the fixed point is, observed: a pass
-whose input and output are one image. It
+commit the pulled tag names. The statement must also claim this publisher's
+build type, and a `builder.id` that is a workflow of `go-zpkg/seed` on
+`refs/heads/main` (any workflow, so a second architecture's fixed point passes).
+It must read the same to two decoders: a duplicate key, or a case-variant key
+that changes what `encoding/json` reads, is refused (a variant written before
+the exact key is overwritten and accepted). The commit of the build scripts
+(the `workflow-scripts` dependency) is recorded and not checked. That is what
+the fixed point is, observed: a pass whose input and output are one image. It
 needs no digest, pass name or registry written in Go code, and it follows the chain when
 `LB_COMMIT` or a script changes. A digest committed in the repository was the
 other choice; it would have to be bumped by hand after each new fixed point.
