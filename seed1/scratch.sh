@@ -2,7 +2,7 @@
 # Does the aarch64 seed1 tree work ALONE? Run inside a container made of that
 # tree only (`docker import` of it, FROM scratch), with no network: compile and
 # run a C and a C++ program with nothing but what the tree holds.
-set -eu
+set -euo pipefail
 
 export LC_ALL=POSIX
 export PATH=/usr/bin

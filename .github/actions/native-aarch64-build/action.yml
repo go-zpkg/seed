@@ -47,10 +47,16 @@ runs:
         --ref-out "$RUNNER_TEMP/mirror.ref"
     - name: mount points in the sysroot
       shell: bash
-      run: >
-        mkdir -p "$RUNNER_TEMP/root/seed1/sysroot/in/mirror"
-        && touch "$RUNNER_TEMP/root/seed1/sysroot/in/native.sh"
-        "$RUNNER_TEMP/root/seed1/sysroot/in/toolchain.sh"
+      # These run on the host, inside a pulled tree: an `in` it already holds,
+      # a symlink (dangling or not) included, could lead the writes elsewhere.
+      run: |
+        in="$RUNNER_TEMP/root/seed1/sysroot/in"
+        if test -e "$in" || test -L "$in"; then
+          echo "::error::the pulled sysroot already holds /in"
+          exit 1
+        fi
+        mkdir -p "$in/mirror"
+        touch "$in/native.sh" "$in/toolchain.sh"
     - name: native aarch64 rebuild, offline, under bwrap
       # The stage2 sysroot is the root: only the aarch64 toolchain is visible.
       shell: bash
@@ -82,6 +88,7 @@ runs:
         docker import --platform linux/arm64 "$RUNNER_TEMP/scratch.tar" seed1-scratch &&
         rm "$RUNNER_TEMP/scratch.tar" &&
         docker run --rm --network none --platform linux/arm64
+        --cap-drop ALL --security-opt no-new-privileges --pids-limit 512
         -v "$GITHUB_WORKSPACE/seed1/scratch.sh:/scratch.sh:ro"
         seed1-scratch /usr/bin/bash /scratch.sh
     - name: write the provenance predicate
