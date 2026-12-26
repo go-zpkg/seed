@@ -32,6 +32,9 @@ verifies its signature.
 | `ghcr.io/go-zpkg/seed0:lb-<commit>-pass2` | `pass2` rootfs, from the pass1 image by digest (through guile) |
 | `ghcr.io/go-zpkg/seed0:lb-<commit>-pass3` | `pass3` rootfs, from the pass2 image by digest: gcc-15.2.0 and musl-1.2.5 (the final seed0) |
 | `ghcr.io/go-zpkg/seed1-sources:<tag>` | M3: glibc-2.41 and linux-6.12.x tarballs, the upstream `.sig` of every tarball seed1 builds from (including the mirror-held gcc, binutils, gmp, mpfr, mpc), the signers' keys and the pin list (`PINS`) |
+| `ghcr.io/go-zpkg/seed0:lb-<commit>-cross-aarch64` | M5: x86_64 root with a cross-built aarch64 sysroot in `/seed1/sysroot` |
+| `ghcr.io/go-zpkg/seed0:lb-<commit>-stage2-aarch64` | M5: the same, after the stage that makes the sysroot self-hosting |
+| `ghcr.io/go-zpkg/seed0:lb-<commit>-seed1-aarch64` | M5: the aarch64 tree rebuilt natively on an arm runner, as the root of the image (`linux/arm64`) |
 
 ### seed1-sources (M3)
 
@@ -191,7 +194,7 @@ gcc 15.2.0 pass 3 (`seed1/native.sh`, recipe `seed1/toolchain.sh`, shared with
 `seed1/seed2.sh`) and seed2.sh builds under seed1's own paths (`/seed1`). See
 DESIGN.md (M4) for the measures.
 
-### aarch64 cross toolchain (M5, first step)
+### aarch64 (M5)
 
 `.github/workflows/aarch64.yml` (manual, `seed2-digest` input) builds, offline,
 an aarch64 glibc 2.41 sysroot with a base userland, binutils 2.41 and gcc
@@ -213,8 +216,20 @@ gh workflow run aarch64.yml --ref <branch> \
 ```
 
 One such run took 22 minutes on a hosted 4-core arm runner and produced a 2.4 GB
-tree that compiled and ran the C and C++ programs alone. Its reproducibility is
-not measured yet.
+tree that compiled and ran the C and C++ programs alone.
+
+The three aarch64 images are published, and each was replayed bit for bit
+(every entry and the layer diffID agree) on 2026-12-26:
+
+| tag suffix | image digest | replayed in run |
+| --- | --- | --- |
+| `-cross-aarch64` | `sha256:02bcf144c7d774890190ef6e5f558962e05696b25bf2b7ead35db83993e20c0c` | 52003179635, 52013626586 |
+| `-stage2-aarch64` | `sha256:193cb03b4e5b5c2dd52bc61347c12fc6c93c68045d43797ecc4d4d07d7d6e3c3` | 52003179635, 52013626586 |
+| `-seed1-aarch64` | `sha256:1a6b6e7c3b5d598459984150a8d620ba3e73d542c02d6464796f0c0c6570fc73` | 52013626586 |
+
+The replays ran on the same kind of runner as the builds, the runner image is
+not fixed, and the x86_64 base is trusted from M4. Layer digests and entry
+counts are in DESIGN.md (M5).
 
 The workflow refuses a base that is not the fixed point
 (`image pull --require-fixed-point seed3`: a signed attestation must say that
