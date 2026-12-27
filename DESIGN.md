@@ -142,6 +142,42 @@ Per stage, not only for the final image, so that a difference names its stage.
 The jobs hold no key and no write scope; the verdict is the job conclusion and
 the log (both diffIDs and the first differing entries, 50 by default).
 
+PR 6 (M6) is `seed1-packages` (`.github/workflows/seed1-packages.yml`, manual).
+`seedtool image pack1` verifies the `-seed1` image (cosign signature under the
+compiled-in key, digest equal to the `--expect-digest` input), streams its single
+layer and splits every file into one tarball per project by the reviewed rules in
+`internal/seed/pack1rules.go` (26 projects, each with the version the image holds).
+A file no rule claims, a special entry, an escaping symlink target or an absolute
+one outside `/usr` (one inside it is made relative), a
+setuid/setgid mode, a duplicate name, an entry below a symlink, a `..` after a
+name in a symlink target, a bound exceeded (entries, names, per-entry and
+total bytes, for every entry), or a rule that claims nothing is a refusal, not a
+skip. Extended attributes are dropped. Output is staged and promoted only on
+success; `ListPacks` refuses a hidden leftover of a killed run and anything that
+is not a regular file.
+
+A tarball holds `<project>/v<version>/<path>`, the layout the zpkg installer
+extracts, under headers written anew: only the name, type, mode, size, date and
+link target of the image's entry are carried. An artifact is installed away from
+`/usr`, so the texts that name that prefix are rewritten where the format has a
+relative form: glibc's three linker scripts (`lib/libc.so`, `lib/libm.so`,
+`lib/libm.a`), the `.pc` files (`${pcfiledir}/../..`) and interpreter lines
+(`#!/usr/bin/env X`). A path in the body of a script, or compiled into a program,
+is not rewritten. Documentation, man, info and locale trees and `lib/*.la` are
+dropped on purpose: they are not build inputs. `seedtool image publish-packs` then
+signs and publishes each tarball with `zpkb publish` to
+`oci://ghcr.io/go-zpkg/seed1-packages`, reads the published digest back and
+compares it with the local tarball's, and writes `seed.lock`:
+
+    {"version":1,"registry":"oci://...","key":"<public key>","source":"<image@digest>",
+     "artifacts":[{"project":"gnu.org/gcc","version":"15.2.0","platform":"linux/x86-64","digest":"sha256:..."}]}
+
+The lock names no registry that is trusted by itself: a consumer is to accept an
+artifact only if its (project, version, platform, digest) is in the lock and its
+signature verifies under the lock's key, whichever registry serves it. The
+repository that builds from the artifacts commits the lock.
+The lock is written only if every publish succeeded and was read back unchanged.
+
 ### M4: seed2, seed3 and the fixed point
 
 `seed1/seed2.sh` rebuilds the toolchain (glibc 2.41, binutils 2.41, gcc 15.2.0)
