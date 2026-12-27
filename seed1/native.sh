@@ -2,11 +2,12 @@
 # seed1 `native` (DESIGN.md, M3 plan): the tools a later stage needs that stage2
 # could not cross-build: bzip2, xz, zlib, perl 5.42, Python 3.11.1, bison, gettext
 # and texinfo (LFS chapter 7.7 to 7.11, built with the native gcc 15.2.0 that stage2
-# installed). It runs as root inside bwrap with the stage2 SYSROOT as `/` (the image
-# is published with that sysroot as its root, loader /lib64/ld-linux-x86-64.so.2),
-# no network. With SEED_ARCH=aarch64 the root is the sysroot inside the
-# stage2-aarch64 image (loader /lib/ld-linux-aarch64.so.1) and it runs on an
-# aarch64 machine. It reads only:
+# installed). It also rebuilds file, so that it works outside /usr.
+# It runs as root inside bwrap with the stage2 SYSROOT as `/` (the image is
+# published with that sysroot as its root, loader /lib64/ld-linux-x86-64.so.2), no
+# network. With SEED_ARCH=aarch64 the root is the sysroot inside the stage2-aarch64
+# image (loader /lib/ld-linux-aarch64.so.1) and it runs on an aarch64 machine. It
+# reads only:
 #
 #   /in/mirror   the seed0-sources distfile mirror
 #
@@ -140,7 +141,11 @@ perl_() {
 osvers='seed'
 cf_time='$(TZ=UTC date -d "@$SOURCE_DATE_EPOCH")'
 EOF
-	sh Configure -des -Dprefix=/usr -Dvendorprefix=/usr -Duseshrplib \
+	# userelocatableinc: @INC and %Config follow the perl binary, so a package cut
+	# from this image works in any directory. INSTALL ("Relocatable @INC") says it
+	# excludes useshrplib, so libperl is linked into perl. No vendorprefix: Configure
+	# keeps it absolute in @INC, and nothing here installs vendor modules.
+	sh Configure -des -Dprefix=/usr -Duserelocatableinc \
 		-Dcc=gcc -Dcf_by=seed -Dcf_email=seed@localhost -Dperladmin=root \
 		-Dmyhostname=localhost -Dmydomain=.local -Dmyuname="$TGT" \
 		-Dman1dir=none -Dman3dir=none
@@ -166,7 +171,10 @@ gnu() {
 	make install
 }
 
-bison_() { gnu bison-3.8.2 bison-3.8.2.tar.xz; }
+# enable-relocatable: bison finds its skeletons beside itself. m4 is named without
+# a directory, so that it is looked up in PATH: relocate() would otherwise move the
+# absolute path configure finds into bison's own directory, where there is no m4.
+bison_() { gnu bison-3.8.2 bison-3.8.2.tar.xz --enable-relocatable ac_cv_path_M4=m4; }
 
 gettext_() {
 	unpack gettext-0.26.tar.xz
@@ -191,6 +199,7 @@ sanity() {
 	xz --version | grep -F 5.6.4
 	echo hi | bzip2 | bzip2 -d | grep -x hi
 	rm -f t t.c
+	relocated_check
 }
 
 step prepare prepare
@@ -205,7 +214,8 @@ step bzip2-boot bzip2_
 step xz-boot xz_
 step clean prepare
 step gcc-pass3 gcc3
-for p in bzip2_ xz_ zlib_ perl_ python_ bison_ gettext_ texinfo_; do
+# file replaces the one stage2 cross-built, which knows its database only in /usr.
+for p in toolchain_file bzip2_ xz_ zlib_ perl_ python_ bison_ gettext_ texinfo_; do
 	step "${p%_}" "$p"
 done
 step sanity sanity

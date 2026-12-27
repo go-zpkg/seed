@@ -274,6 +274,42 @@ A registry has no compare-and-swap, so passes that publish one digest must run
 in turn, as the seed2.yml jobs do. seed2's lost statement is not restored until
 that pass is published again.
 
+**Tools that must work outside `/usr`.** seed1 is cut into zpkg packages, each
+installed in a directory of its own. Three tools looked for their data only in
+`/usr`. They are fixed where they are built, in `native.sh` and in `seed2.sh`:
+
+- perl: `-Duserelocatableinc` makes `@INC` follow the binary. perl's `INSTALL`
+  says it excludes `useshrplib`, so libperl is linked into perl and there is no
+  `libperl.so`. `-Dvendorprefix` is gone too: with it, perl kept two absolute
+  `/usr/lib/perl5/vendor_perl` directories in `@INC`, and seed1 never had
+  anything there. **It needs `/proc`**: perl finds itself through
+  `/proc/self/exe`. Without that link, a perl started by its bare name searches
+  its modules relative to the working directory, so do not run it that way in a
+  root with no `/proc`.
+- scripts: `makeinfo` (a link to `texi2any`), `perldoc`, `corelist` and the
+  other perl scripts still start with `#!/usr/bin/perl` in the image, where that
+  is right. The step that cuts the image into packages must rewrite the line to
+  `#!/usr/bin/env perl`; the packaged scripts then need perl in `PATH`.
+- bison: `--enable-relocatable`, with `ac_cv_path_M4=m4`. An absolute m4 path
+  would be moved into bison's own directory, where there is no m4; the bare name
+  is looked up in `PATH`.
+- file: upstream has no such option on Unix. A patch to `src/magic.c` looks for
+  the database beside the library (`dladdr`), then at the compiled path. The
+  library itself has no run path: outside `/usr`, `LD_LIBRARY_PATH` must name its
+  directory, as for every shared library of seed1 (zpkb sets it). Without it,
+  `file` does not start, or uses the libmagic and the database of `/usr`.
+  `native.sh` rebuilds file with the patch (`toolchain_file`), replacing the
+  cross-built one from stage2, so the stage2 image does not change.
+
+`relocated_check` (`seed1/toolchain.sh`), the last step of both scripts, copies
+these tools to another directory and runs them there. The same tools are still in
+`/usr` at that point, so it checks which directory each one reads, not only that
+it runs. perl is also run by its bare name from another directory, and makeinfo by
+its first line, rewritten as the packages have it. makeinfo looks beside itself only
+when `/usr/share/texi2any` is missing, so the check moves that directory away while
+makeinfo runs. On a system with its own texinfo in `/usr`, makeinfo reads that
+one's modules.
+
 The three repro jobs of the seed1 run passed. The seed1 digest
 `sha256:63c7560f83824d7ce2d039bb70a1fd79fd790e644be8efb967027dfc5cd2ca9e` is
 SUPERSEDED by `75dffb5f...` (never deleted). seed1 against seed2 as published:
