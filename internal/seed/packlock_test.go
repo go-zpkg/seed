@@ -162,3 +162,35 @@ func TestPackLockValidate(t *testing.T) {
 		}
 	}
 }
+
+// An empty field and a malformed one are different mistakes: each refusal says
+// which, for each of the three fields.
+func TestPackLockValidateNamesTheBadField(t *testing.T) {
+	fields := map[string]func(*PackLockItem, string){
+		"project":  func(a *PackLockItem, s string) { a.Project = s },
+		"version":  func(a *PackLockItem, s string) { a.Version = s },
+		"platform": func(a *PackLockItem, s string) { a.Platform = s },
+	}
+	bad := map[string]string{
+		"":        "is incomplete",
+		"a b":     "a name holds more than",
+		"a\nb":    "a name holds more than",
+		"../x":    "a name holds more than",
+		"a/../b":  "a name holds more than",
+		"a//b":    "a name holds more than",
+		"/a":      "a name holds more than",
+		"a/":      "a name holds more than",
+		".hidden": "a name holds more than",
+	}
+	for field, set := range fields {
+		for value, want := range bad {
+			l := PackLock{Version: 1, Registry: "oci://r/x", Key: "K", Source: testSource, Artifacts: []PackLockItem{
+				{"p", "1", "linux/x86-64", "sha256:" + strings.Repeat("a", 64)},
+			}}
+			set(&l.Artifacts[0], value)
+			if err := l.Validate(); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s %q: %v, want %q", field, value, err, want)
+			}
+		}
+	}
+}
