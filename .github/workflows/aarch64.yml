@@ -4,11 +4,11 @@ name: aarch64
 # self-hosting sysroot, `cross` and `stage2`, run with SEED_ARCH=aarch64 inside
 # the x86_64 fixed point (seed2 == seed3, seed2.yml) instead of inside seed0.
 #
-#   cross-aarch64   ghcr.io/go-zpkg/seed0:lb-<commit>-cross-aarch64
+#   cross-aarch64   ghcr.io/go-zpkg/seed0:lb-<commit>-cross-aarch64-<rev>
 #                   the seed2 rootfs plus /seed1: Linux 6.12 arm64 UAPI headers, a
 #                   cross binutils 2.41 and gcc 15.2.0 pass 1 (/seed1/tools), and
 #                   the aarch64 glibc 2.41 sysroot (/seed1/sysroot).
-#   stage2-aarch64  ghcr.io/go-zpkg/seed0:lb-<commit>-stage2-aarch64
+#   stage2-aarch64  ghcr.io/go-zpkg/seed0:lb-<commit>-stage2-aarch64-<rev>
 #                   that image plus libstdc++, the base userland and the native
 #                   aarch64 binutils and gcc 15.2.0 pass 2 in /seed1/sysroot.
 #
@@ -16,7 +16,7 @@ name: aarch64
 # configs name no platform. Nothing built for aarch64 runs in these two jobs;
 # the scripts check the ELF headers.
 #
-#   native-aarch64  ghcr.io/go-zpkg/seed0:lb-<commit>-seed1-aarch64
+#   native-aarch64  ghcr.io/go-zpkg/seed0:lb-<commit>-seed1-aarch64-<rev>
 #                   on an arm runner, the native rebuild (seed1/native.sh) with
 #                   the stage2 sysroot as /, checked alone in a container made
 #                   of the result. The image is linux/arm64 and its root is the
@@ -62,6 +62,8 @@ env:
   LB_COMMIT: 390b0f2633f1fbcf0da8120fae580df6ab81e178
   # The seed1-sources tag seed1.yml builds from (bumped with seed1/sources.txt).
   SEED1_SOURCES_TAG: s3
+  # The revision of the seed1 images (the same as in seed1.yml, see there).
+  SEED1_REV: r2
 
 jobs:
   cross-aarch64:
@@ -84,6 +86,7 @@ jobs:
       - uses: ./.github/actions/lb-setup
         with:
           lb-commit: ${{ env.LB_COMMIT }}
+          seed1-rev: ${{ env.SEED1_REV }}
           signing-key: ${{ secrets.ZPKG_SIGNING_KEY }}
           oci-password: ${{ secrets.GITHUB_TOKEN }}
       - name: pull the seed2 image, by the digest given
@@ -94,7 +97,7 @@ jobs:
         run: >
           test -n "$SEED2_DIGEST" &&
           "$RUNNER_TEMP/seedtool" image pull
-          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed2
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed2-${{ env.SEED1_REV }}
           --expect-digest "$SEED2_DIGEST"
           --require-fixed-point seed3
           --dir "$RUNNER_TEMP/root"
@@ -164,7 +167,7 @@ jobs:
           OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         run: >
           "$RUNNER_TEMP/seedtool" publish
-          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-cross-aarch64
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-cross-aarch64-${{ env.SEED1_REV }}
           --dir "$RUNNER_TEMP/root"
           --predicate "$RUNNER_TEMP/predicate.json"
           --no-replace
@@ -191,6 +194,7 @@ jobs:
       - uses: ./.github/actions/lb-setup
         with:
           lb-commit: ${{ env.LB_COMMIT }}
+          seed1-rev: ${{ env.SEED1_REV }}
           signing-key: ${{ secrets.ZPKG_SIGNING_KEY }}
           oci-password: ${{ secrets.GITHUB_TOKEN }}
       - name: pull the aarch64 cross image, by the digest the cross job published
@@ -201,7 +205,7 @@ jobs:
         run: >
           test -n "$CROSS_DIGEST" &&
           "$RUNNER_TEMP/seedtool" image pull
-          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-cross-aarch64
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-cross-aarch64-${{ env.SEED1_REV }}
           --expect-digest "$CROSS_DIGEST"
           --dir "$RUNNER_TEMP/root"
           --ref-out "$RUNNER_TEMP/base.ref"
@@ -277,7 +281,7 @@ jobs:
           OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         run: >
           "$RUNNER_TEMP/seedtool" publish
-          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-stage2-aarch64
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-stage2-aarch64-${{ env.SEED1_REV }}
           --dir "$RUNNER_TEMP/root"
           --predicate "$RUNNER_TEMP/predicate.json"
           --no-replace
@@ -303,6 +307,7 @@ jobs:
       - uses: ./.github/actions/lb-setup
         with:
           lb-commit: ${{ env.LB_COMMIT }}
+          seed1-rev: ${{ env.SEED1_REV }}
           signing-key: ""
           oci-password: ${{ secrets.GITHUB_TOKEN }}
       - name: pull the seed2 image, by the digest given
@@ -313,7 +318,7 @@ jobs:
         run: >
           test -n "$SEED2_DIGEST" &&
           "$RUNNER_TEMP/seedtool" image pull
-          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed2
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed2-${{ env.SEED1_REV }}
           --expect-digest "$SEED2_DIGEST"
           --require-fixed-point seed3
           --dir "$RUNNER_TEMP/root"
@@ -359,7 +364,7 @@ jobs:
         run: >
           test -n "$PUBLISHED" &&
           "$RUNNER_TEMP/seedtool" verify-repro
-          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-cross-aarch64
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-cross-aarch64-${{ env.SEED1_REV }}
           --expect-digest "$PUBLISHED"
           --dir "$RUNNER_TEMP/root"
 
@@ -379,6 +384,7 @@ jobs:
       - uses: ./.github/actions/lb-setup
         with:
           lb-commit: ${{ env.LB_COMMIT }}
+          seed1-rev: ${{ env.SEED1_REV }}
           signing-key: ""
           oci-password: ${{ secrets.GITHUB_TOKEN }}
       - name: pull the published aarch64 cross image, by digest
@@ -389,7 +395,7 @@ jobs:
         run: >
           test -n "$CROSS_DIGEST" &&
           "$RUNNER_TEMP/seedtool" image pull
-          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-cross-aarch64
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-cross-aarch64-${{ env.SEED1_REV }}
           --expect-digest "$CROSS_DIGEST"
           --dir "$RUNNER_TEMP/root"
       - name: pull the published distfile mirror (never upstream)
@@ -434,7 +440,7 @@ jobs:
         run: >
           test -n "$PUBLISHED" &&
           "$RUNNER_TEMP/seedtool" verify-repro
-          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-stage2-aarch64
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-stage2-aarch64-${{ env.SEED1_REV }}
           --expect-digest "$PUBLISHED"
           --dir "$RUNNER_TEMP/root"
 
@@ -458,11 +464,13 @@ jobs:
       - uses: ./.github/actions/lb-setup
         with:
           lb-commit: ${{ env.LB_COMMIT }}
+          seed1-rev: ${{ env.SEED1_REV }}
           signing-key: ${{ secrets.ZPKG_SIGNING_KEY }}
           oci-password: ${{ secrets.GITHUB_TOKEN }}
       - uses: ./.github/actions/native-aarch64-build
         with:
           lb-commit: ${{ env.LB_COMMIT }}
+          seed1-rev: ${{ env.SEED1_REV }}
           stage2-digest: ${{ needs.stage2-aarch64.outputs.digest }}
           oci-password: ${{ secrets.GITHUB_TOKEN }}
       - name: publish the aarch64 seed1 image (the sysroot is the root of the image)
@@ -473,7 +481,7 @@ jobs:
           OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         run: >
           "$RUNNER_TEMP/seedtool" publish
-          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed1-aarch64
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed1-aarch64-${{ env.SEED1_REV }}
           --no-replace --platform linux/arm64
           --dir "$RUNNER_TEMP/root/seed1/sysroot"
           --predicate "$RUNNER_TEMP/predicate.json"
@@ -495,11 +503,13 @@ jobs:
       - uses: ./.github/actions/lb-setup
         with:
           lb-commit: ${{ env.LB_COMMIT }}
+          seed1-rev: ${{ env.SEED1_REV }}
           signing-key: ""
           oci-password: ${{ secrets.GITHUB_TOKEN }}
       - uses: ./.github/actions/native-aarch64-build
         with:
           lb-commit: ${{ env.LB_COMMIT }}
+          seed1-rev: ${{ env.SEED1_REV }}
           stage2-digest: ${{ needs.stage2-aarch64.outputs.digest }}
           oci-password: ${{ secrets.GITHUB_TOKEN }}
       - name: compare with the published aarch64 seed1 image
@@ -510,7 +520,7 @@ jobs:
         run: >
           test -n "$PUBLISHED" &&
           "$RUNNER_TEMP/seedtool" verify-repro
-          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed1-aarch64
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed1-aarch64-${{ env.SEED1_REV }}
           --expect-digest "$PUBLISHED"
           --dir "$RUNNER_TEMP/root/seed1/sysroot"
 
@@ -531,10 +541,12 @@ jobs:
       - uses: ./.github/actions/lb-setup
         with:
           lb-commit: ${{ env.LB_COMMIT }}
+          seed1-rev: ${{ env.SEED1_REV }}
           signing-key: ""
           oci-password: ${{ secrets.GITHUB_TOKEN }}
       - uses: ./.github/actions/native-aarch64-build
         with:
           lb-commit: ${{ env.LB_COMMIT }}
+          seed1-rev: ${{ env.SEED1_REV }}
           stage2-digest: ${{ inputs.stage2-digest }}
           oci-password: ${{ secrets.GITHUB_TOKEN }}

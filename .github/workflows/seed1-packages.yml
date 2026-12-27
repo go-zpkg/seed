@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       seed1-digest:
-        description: "the manifest digest (sha256:...) of the seed1 image (ghcr.io/go-zpkg/seed0:lb-<commit>-seed1) to repackage"
+        description: "the manifest digest (sha256:...) of the seed1 image (ghcr.io/go-zpkg/seed0:lb-<commit>-seed1-<rev>) to repackage"
         required: true
         type: string
 
@@ -31,6 +31,8 @@ concurrency:
 
 env:
   LB_COMMIT: 390b0f2633f1fbcf0da8120fae580df6ab81e178
+  # The revision of the seed1 images (the same as in seed1.yml, see there).
+  SEED1_REV: r2
   # A released zpkb; bumped by a reviewed PR, never floating.
   ZPKB_VERSION: v0.157.1
 
@@ -73,7 +75,7 @@ jobs:
           SEED1_DIGEST: ${{ inputs.seed1-digest }}
         run: >
           "$RUNNER_TEMP/seedtool" image pack1
-          --ref "ghcr.io/go-zpkg/seed0:lb-${LB_COMMIT}-seed1"
+          --ref "ghcr.io/go-zpkg/seed0:lb-${LB_COMMIT}-seed1-${SEED1_REV}"
           --expect-digest "$SEED1_DIGEST"
           --out "$RUNNER_TEMP/packs"
       - name: write the signing key to a file

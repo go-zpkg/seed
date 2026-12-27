@@ -41,11 +41,17 @@ verifies its signature.
 | `ghcr.io/go-zpkg/seed1-sources:<tag>` | M3: glibc-2.41 and linux-6.12.x tarballs, the upstream `.sig` of every tarball seed1 builds from (including the mirror-held gcc, binutils, gmp, mpfr, mpc), the signers' keys and the pin list (`PINS`) |
 | `ghcr.io/go-zpkg/seed0:lb-<commit>-cross` | M3: pass3 plus a cross gcc 15.2.0 and a glibc 2.41 sysroot for x86_64 |
 | `ghcr.io/go-zpkg/seed0:lb-<commit>-stage2` | M3: the same, after the stage that makes the sysroot self-hosting |
-| `ghcr.io/go-zpkg/seed0:lb-<commit>-seed1` | M3: the x86_64 tree with gcc rebuilt natively, as the root of the image |
-| `ghcr.io/go-zpkg/seed0:lb-<commit>-seed2`, `-seed3` | M4: the same toolchain and userland, each rebuilt inside the image before it; both tags name one digest, the fixed point |
-| `ghcr.io/go-zpkg/seed0:lb-<commit>-cross-aarch64` | M5: x86_64 root with a cross-built aarch64 sysroot in `/seed1/sysroot` |
-| `ghcr.io/go-zpkg/seed0:lb-<commit>-stage2-aarch64` | M5: the same, after the stage that makes the sysroot self-hosting |
-| `ghcr.io/go-zpkg/seed0:lb-<commit>-seed1-aarch64` | M5: the aarch64 tree with gcc and the build tools rebuilt natively on an arm runner, as the root of the image (`linux/arm64`); glibc, binutils and the base userland are the cross-built ones |
+| `ghcr.io/go-zpkg/seed0:lb-<commit>-seed1-<rev>` | M3: the x86_64 tree with gcc rebuilt natively, as the root of the image |
+| `ghcr.io/go-zpkg/seed0:lb-<commit>-seed2-<rev>`, `-seed3-<rev>` | M4: the same toolchain and userland, each rebuilt inside the image before it; both tags name one digest, the fixed point |
+| `ghcr.io/go-zpkg/seed0:lb-<commit>-cross-aarch64-<rev>` | M5: x86_64 root with a cross-built aarch64 sysroot in `/seed1/sysroot` |
+| `ghcr.io/go-zpkg/seed0:lb-<commit>-stage2-aarch64-<rev>` | M5: the same, after the stage that makes the sysroot self-hosting |
+| `ghcr.io/go-zpkg/seed0:lb-<commit>-seed1-aarch64-<rev>` | M5: the aarch64 tree with gcc and the build tools rebuilt natively on an arm runner, as the root of the image (`linux/arm64`); glibc, binutils and the base userland are the cross-built ones |
+
+`<rev>` is `SEED1_REV` in the workflows (`r2`): a change to `seed1/*.sh` that
+changes an image bumps it, because a published tag is never moved nor deleted.
+The images of the first revision have tags without it (`lb-<commit>-seed1`, ...)
+and stay published; the digests in this file and in DESIGN.md are theirs unless
+a revision is named.
 
 ### seed1-sources (M3)
 
@@ -113,7 +119,7 @@ xgettext only, no NLS) and texinfo 7.2, all from the mirror, and rebuilds file
 still find their data when copied out of `/usr`, as they are when installed from
 a package (DESIGN.md, M4). The sysroot, a merged-usr x86_64 root with
 `/lib64/ld-linux-x86-64.so.2`, is published as
-`ghcr.io/go-zpkg/seed0:lb-<commit>-seed1`. perl's Configure pins the build host
+`ghcr.io/go-zpkg/seed0:lb-<commit>-seed1-<rev>`. perl's Configure pins the build host
 identity (user, host, domain, uname); what is left of `Config.pm` that may vary
 by runner is what the repro job measures. Python is built without
 the optional modules that need libraries seed1 does not have yet (`_ssl`,
@@ -249,10 +255,10 @@ toolchain and userland natively, offline, from the same pinned sources, inside
 the published image of the stage before:
 
 - `seed2` runs `seed1/seed2.sh` inside the seed1 image and publishes
-  `ghcr.io/go-zpkg/seed0:lb-<commit>-seed2` (signed, with provenance). A step
+  `ghcr.io/go-zpkg/seed0:lb-<commit>-seed2-<rev>` (signed, with provenance). A step
   prints seed1 against seed2: they differ (another compiler built them), and
   the report names the paths.
-- `seed3` runs the same script inside seed2 and publishes `...-seed3`.
+- `seed3` runs the same script inside seed2 and publishes `...-seed3-<rev>`.
   The job is red unless seed3 is bit-identical to seed2 (layer digest, then a
   per-file diff naming the paths; `seedtool image explain-diff` stays as the
   diagnostic for trees built under different prefixes).
@@ -270,13 +276,13 @@ DESIGN.md (M4) for the measures.
 an aarch64 glibc 2.41 sysroot with a base userland, binutils 2.41 and gcc
 15.2.0 from inside the published x86_64 fixed point. It runs `seed1/cross.sh`
 and `seed1/stage2.sh` with `SEED_ARCH=aarch64` and publishes
-`ghcr.io/go-zpkg/seed0:lb-<commit>-cross-aarch64` and `-stage2-aarch64` (signed,
+`ghcr.io/go-zpkg/seed0:lb-<commit>-cross-aarch64-<rev>` and `-stage2-aarch64-<rev>` (signed,
 with provenance). Nothing built for aarch64 runs in these two jobs.
 
 `native-aarch64` then runs the seed1 native stage on an arm runner
 (`seed1/native.sh` with `SEED_ARCH=aarch64`, the stage2 sysroot as `/`),
 compiles and runs a C and a C++ program in a container made of the result alone
-with no network, and publishes it as `-seed1-aarch64` (`linux/arm64`);
+with no network, and publishes it as `-seed1-aarch64-<rev>` (`linux/arm64`);
 `repro-native-aarch64` rebuilds it without the key. On a branch, the
 `stage2-digest` input runs the same build and checks and publishes nothing:
 

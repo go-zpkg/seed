@@ -1,0 +1,71 @@
+package seed
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"testing"
+)
+
+// revisedTag matches the start of a tag of an image that seed1/*.sh revises: the
+// native x86_64 roots and every aarch64 image, in the three spellings the
+// workflows use for the commit. The -cross and -stage2 x86_64 images and the
+// seed0 passes have no revision.
+var revisedTag = regexp.MustCompile(`/seed0:lb-(?:\$\{\{ (?:env\.LB_COMMIT|inputs\.lb-commit) \}\}|\$\{LB_COMMIT\})-(?:seed[123](?:-aarch64)?|(?:cross|stage2)-aarch64)(\S*(?: \S+ \}\})?)`)
+
+// Every workflow that names a revised image names the same revision, and no
+// reference leaves it out: a missed one would pull, or refuse to replace, the
+// tag of the previous revision.
+func TestWorkflowTagsCarryTheRevision(t *testing.T) {
+	revLine := regexp.MustCompile(`(?m)^  SEED1_REV: (r[0-9]+)$`)
+	ends := map[string]string{
+		"workflows/seed1.yml":                     "-${{ env.SEED1_REV }}",
+		"workflows/seed2.yml":                     "-${{ env.SEED1_REV }}",
+		"workflows/aarch64.yml":                   "-${{ env.SEED1_REV }}",
+		"workflows/seed1-packages.yml":            `-${SEED1_REV}"`,
+		"actions/native-aarch64-build/action.yml": "-${{ inputs.seed1-rev }}",
+	}
+	github := filepath.Join("..", "..", ".github")
+	files, err := filepath.Glob(filepath.Join(github, "workflows", "*.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	actions, err := filepath.Glob(filepath.Join(github, "actions", "*", "action.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev, seen := "", map[string]bool{}
+	for _, f := range append(files, actions...) {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rel, err := filepath.Rel(github, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rel = filepath.ToSlash(rel)
+		for _, m := range revLine.FindAllSubmatch(b, -1) {
+			if rev == "" {
+				rev = string(m[1])
+			}
+			if string(m[1]) != rev {
+				t.Errorf("%s: SEED1_REV is %s, another workflow says %s", rel, m[1], rev)
+			}
+		}
+		for _, m := range revisedTag.FindAllSubmatch(b, -1) {
+			seen[rel] = true
+			if want := ends[rel]; want == "" || string(m[1]) != want {
+				t.Errorf("%s: %s: the tag must end with %q", rel, m[0], want)
+			}
+		}
+	}
+	if rev == "" {
+		t.Error("no workflow defines SEED1_REV")
+	}
+	for f := range ends {
+		if !seen[f] {
+			t.Errorf("%s: no revised tag found", f)
+		}
+	}
+}

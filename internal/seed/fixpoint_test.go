@@ -126,6 +126,10 @@ func TestCheckFixedPoint(t *testing.T) {
 	if err != nil || pass != "seed3" {
 		t.Fatalf("pass %q, %v", pass, err)
 	}
+	// The tag's end is free: a revision after the pass changes nothing.
+	if pass, err := CheckFixedPoint(ref+"-r2", pin, digest, "seed3", nil); err != nil || pass != "seed3" {
+		t.Fatalf("revised tag: pass %q, %v", pass, err)
+	}
 
 	for _, c := range []struct {
 		n, want string

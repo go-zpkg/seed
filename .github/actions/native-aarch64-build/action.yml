@@ -12,6 +12,9 @@ inputs:
   lb-commit:
     description: the live-bootstrap commit (40 hex)
     required: true
+  seed1-rev:
+    description: the revision of the seed1 images (SEED1_REV), the end of the tag
+    required: true
   stage2-digest:
     description: the manifest digest (sha256:...) of the stage2-aarch64 image
     required: true
@@ -31,7 +34,7 @@ runs:
       run: >
         test -n "$STAGE2_DIGEST" &&
         "$RUNNER_TEMP/seedtool" image pull
-        --ref ghcr.io/go-zpkg/seed0:lb-${{ inputs.lb-commit }}-stage2-aarch64
+        --ref ghcr.io/go-zpkg/seed0:lb-${{ inputs.lb-commit }}-stage2-aarch64-${{ inputs.seed1-rev }}
         --expect-digest "$STAGE2_DIGEST"
         --dir "$RUNNER_TEMP/root"
         --ref-out "$RUNNER_TEMP/base.ref"

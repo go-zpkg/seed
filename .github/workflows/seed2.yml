@@ -4,12 +4,12 @@ name: seed2
 # the seed0 userland made; this workflow rebuilds the whole of it with its own
 # compiler, so the result no longer depends on how seed1 was made:
 #
-#   seed2      ghcr.io/go-zpkg/seed0:lb-<commit>-seed2
+#   seed2      ghcr.io/go-zpkg/seed0:lb-<commit>-seed2-<rev>
 #              the toolchain (glibc 2.41, binutils 2.41, gcc 15.2.0) and the whole
 #              userland rebuilt from the same pinned sources INSIDE the published
 #              seed1 image (by digest), natively, by seed1/seed2.sh, into an empty
 #              tree: a file the rebuild does not produce is not in seed2.
-#   seed3      ghcr.io/go-zpkg/seed0:lb-<commit>-seed3
+#   seed3      ghcr.io/go-zpkg/seed0:lb-<commit>-seed3-<rev>
 #              the same script run INSIDE the published seed2 image.
 #   fixpoint   not published
 #              the same script run INSIDE the published seed3 image builds seed4,
@@ -51,6 +51,8 @@ env:
   LB_COMMIT: 390b0f2633f1fbcf0da8120fae580df6ab81e178
   # The seed1-sources tag seed1.yml builds from (bumped with seed1/sources.txt).
   SEED1_SOURCES_TAG: s3
+  # The revision of the seed1 images (the same as in seed1.yml, see there).
+  SEED1_REV: r2
 
 jobs:
   seed2:
@@ -83,7 +85,7 @@ jobs:
         run: >
           test -n "$SEED1_DIGEST" &&
           "$RUNNER_TEMP/seedtool" image pull
-          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed1
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed1-${{ env.SEED1_REV }}
           --expect-digest "$SEED1_DIGEST"
           --dir "$RUNNER_TEMP/root"
           --ref-out "$RUNNER_TEMP/base.ref"
@@ -152,7 +154,7 @@ jobs:
           OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         run: >
           "$RUNNER_TEMP/seedtool" publish
-          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed2
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed2-${{ env.SEED1_REV }}
           --no-replace
           --dir "$RUNNER_TEMP/root/out"
           --predicate "$RUNNER_TEMP/predicate.json"
@@ -167,7 +169,7 @@ jobs:
           OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         run: >
           "$RUNNER_TEMP/seedtool" verify-repro
-          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed1
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed1-${{ env.SEED1_REV }}
           --expect-digest "$SEED1_DIGEST"
           --dir "$RUNNER_TEMP/root/out" --max-diffs 400
 
@@ -203,7 +205,7 @@ jobs:
         run: >
           test -n "$SEED2_DIGEST" &&
           "$RUNNER_TEMP/seedtool" image pull
-          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed2
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed2-${{ env.SEED1_REV }}
           --expect-digest "$SEED2_DIGEST"
           --dir "$RUNNER_TEMP/root"
           --ref-out "$RUNNER_TEMP/base.ref"
@@ -267,7 +269,7 @@ jobs:
           OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         run: >
           "$RUNNER_TEMP/seedtool" publish
-          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed3
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed3-${{ env.SEED1_REV }}
           --no-replace
           --dir "$RUNNER_TEMP/root/out"
           --predicate "$RUNNER_TEMP/predicate.json"
@@ -281,7 +283,7 @@ jobs:
           OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         run: >
           "$RUNNER_TEMP/seedtool" verify-repro
-          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed2
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed2-${{ env.SEED1_REV }}
           --expect-digest "$SEED2_DIGEST"
           --dir "$RUNNER_TEMP/root/out" --max-diffs 1000
 
@@ -317,7 +319,7 @@ jobs:
         run: >
           test -n "$SEED3_DIGEST" &&
           "$RUNNER_TEMP/seedtool" image pull
-          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed3
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed3-${{ env.SEED1_REV }}
           --expect-digest "$SEED3_DIGEST"
           --dir "$RUNNER_TEMP/root"
       - name: pull the published distfile mirror (never upstream)
@@ -359,6 +361,6 @@ jobs:
         run: >
           test -n "$SEED3_DIGEST" &&
           "$RUNNER_TEMP/seedtool" verify-repro
-          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed3
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed3-${{ env.SEED1_REV }}
           --expect-digest "$SEED3_DIGEST"
           --dir "$RUNNER_TEMP/root/out" --max-diffs 1000
