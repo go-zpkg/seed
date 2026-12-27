@@ -10,8 +10,9 @@ The design is in [DESIGN.md](DESIGN.md); the tracking issue is go-zpkg/seed#1.
 Milestones M1 to M5 are published: the live-bootstrap passes, the x86_64
 toolchain up to its fixed point (seed2 == seed3), and the aarch64 toolchain
 cross-built from that fixed point, with gcc then rebuilt natively on arm.
-aarch64 has no fixed point of its own yet. Next is M6,
-publishing seed1 as zpkg packages: the packages go-zpkg distributes today are
+aarch64 has no fixed point of its own yet. The first part of M6 is published
+too: the x86_64 seed1 as 26 signed zpkg packages (see "Package visibility").
+What remains is building from them: the packages go-zpkg distributes today are
 not built from this seed yet.
 
 The `seed` workflow chains `pass1`, `pass2` and `pass3` as
@@ -296,7 +297,16 @@ One such run took 22 minutes on a hosted 4-core arm runner and produced a 2.4 GB
 tree that compiled and ran the C and C++ programs alone.
 
 The three aarch64 images are published, and each was replayed bit for bit
-(every entry and the layer diffID agree) on 2026-12-26:
+(every entry and the layer diffID agree). The current ones are the second
+revision, built and replayed on 2026-12-27:
+
+| tag suffix | image digest | replayed in run |
+| --- | --- | --- |
+| `-cross-aarch64-r2` | `sha256:b4de0baef68f1af2bb65dc7e898d3772fb997c0b1ba27b4d42f16f4e7637ffa5` | 52135380849 |
+| `-stage2-aarch64-r2` | `sha256:b2299665703051d0ec2c990a4b3043d9a8d1ab9b362aeaff9ae284fbcb6e8897` | 52135380849 |
+| `-seed1-aarch64-r2` | `sha256:0cbcedbdd7ce091971e3a34a04279433f16340117ba82f8ce06b38339fb20304` | 52135380849 |
+
+The first revision, superseded and still published, was replayed on 2026-12-26:
 
 | tag suffix | image digest | replayed in run |
 | --- | --- | --- |
@@ -457,7 +467,9 @@ through `env:`, and the checkouts do not persist credentials.
 
 `seed0`, `seed0-sources`, `seed0-lb` and `seed1-sources` are public: on
 2026-12-27 their tags, and the manifest of `-seed1-aarch64`, were read with no
-credential. ghcr.io has no REST endpoint to make a package public. A package
+credential. The 26 packages of `seed1-packages` (published by run 52146395232)
+were installed the same day with no credential, each digest equal to the one in
+`seed.lock`. ghcr.io has no REST endpoint to make a package public. A package
 created by a first push may start private; setting it public is a one-time action
 in the organisation's package settings, to check again for each new package.
 

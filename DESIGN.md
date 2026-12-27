@@ -242,8 +242,9 @@ result 1918 s. seed2 against seed3: IDENTICAL, 16734 entries (`verify-repro`
 of two GNU tars with `--hard-dereference --mtime=@0`). This was a local run of
 unpublished trees; the published images are below.
 
-Published, from main `39f6081d883488e41d94e74969ec931e0fa92c22` (PR #24),
-digests read from the job logs:
+First revision, published from main `39f6081d883488e41d94e74969ec931e0fa92c22`
+(PR #24), digests read from the job logs. Its seed1, seed2 and seed3 are
+SUPERSEDED by the second revision, below, and stay published:
 
 | image | digest | workflow run, job |
 |---|---|---|
@@ -316,6 +317,24 @@ SUPERSEDED by `75dffb5f...` (never deleted). seed1 against seed2 as published:
 653 entries differ, 16728 against 16733 entries (informative: another compiler
 built seed1).
 
+**Second revision (`r2`)**, the current one: the tools above work outside
+`/usr`. Published from main `1fc9282839cb55249632b2528bfc1bf62a1aea5f`, digests
+read from the job logs:
+
+| image | digest | workflow run, job |
+|---|---|---|
+| cross (`-cross`) | `sha256:805ebba7d0a6b1dec0fee254389e3965e6b1de883cf59153202c30e9b655dc89` (unchanged) | seed1.yml 52104802921, job 161116185360 |
+| stage2 (`-stage2`) | `sha256:ac47eccdd8e9961217c1dbff0a34608a7bc3f7fe55f952116e142353873c7da3` (unchanged) | seed1.yml 52104802921, job 161130023216 |
+| seed1 (`-seed1-r2`) | `sha256:033b339b49f7f8f7ea62a7f83a547c8ea7de12b07229807499a238dfa9368a48` | seed1.yml 52104802921, job 161140107435 |
+| seed2 (`-seed2-r2`) | `sha256:297c93beed0792e98f59798b96cf524e3648408ab1f13c7f3565848a080b8070` | seed2.yml 52120013033, job 161162460550 |
+| seed3 (`-seed3-r2`) | `sha256:297c93beed0792e98f59798b96cf524e3648408ab1f13c7f3565848a080b8070` (the same image as seed2) | seed2.yml 52120013033, job 161175923631 |
+
+The fixed point holds again: seed3 against seed2 is IDENTICAL, 16733 entries,
+layer `sha256:0b72f836beeb46207124b6e0583dc5386e464d231b8bc57d372b77d5141ef6b5`,
+and so is seed4 (job `fixpoint`, 161188934768, not published) against seed3. The
+three repro jobs of the seed1 run are IDENTICAL too. seed1 against seed2: 650
+entries differ (informative, as above).
+
 Superseded first measure (offload VM, 32 cores, JOBS=24):
 
 - seed2 != seed3: 393 entries differ (usr/bin/nl, nm, msgmerge, mv, ... by a
@@ -353,9 +372,10 @@ the two seed1 jobs that make a self-hosting sysroot, `cross.sh` then
 provenance). Both images are an x86_64 root carrying an aarch64 sysroot in
 `/seed1/sysroot`, and their configs name no platform.
 
-The base image is the M4 fixed point (seed2 == seed3,
-`sha256:5a975a68edbe8e597dfbb77ff043b357bc6d45ccb91b2fcad3832c6bb3b8bbf3`),
-not seed1: it is the one image that reproduces itself from its own compilers.
+The base image is the M4 fixed point (seed2 == seed3;
+`sha256:297c93beed0792e98f59798b96cf524e3648408ab1f13c7f3565848a080b8070` for
+`r2`, `sha256:5a975a68edbe8e597dfbb77ff043b357bc6d45ccb91b2fcad3832c6bb3b8bbf3`
+for the first revision), not seed1: it is the one image that reproduces itself from its own compilers.
 
 What `SEED_ARCH` changes:
 
@@ -423,17 +443,32 @@ Measured once on a hosted `ubuntu-24.04-arm` runner (4 cores), branch run
 | `elf check` | 695 ELF files, 3674 archive members, all aarch64 |
 | `scratch.sh`, no network | ok |
 
-This run published nothing. The published image and its replay are under
-"Replays" below.
+This run published nothing. The published images and their replays are under
+"Replays" below. The table is the first revision; `elf check` on the published
+`-seed1-aarch64-r2` tree counts 694 ELF files and 3721 archive members, all
+aarch64 (run 52135380849, job 161238930209).
 
 #### Checks around the three images (go-zpkg/seed#31)
 
 **Replays.** `repro-cross-aarch64` and `repro-stage2-aarch64`, like the replay
 jobs of `seed1.yml`, and `repro-native-aarch64` rebuild each image from the
 inputs the publishing job used and fail when `verify-repro` finds another layer.
-They hold no signing key, have no environment and can only read packages. Each
-of the three printed `verdict: IDENTICAL (every entry and the layer diffID
-agree)` on 2026-12-26, on branch `main`:
+They hold no signing key, have no environment and can only read packages.
+
+The current images are the second revision (`r2`), built and replayed on
+2026-12-27 in run 52135380849, from `main` commit
+`1fc9282839cb55249632b2528bfc1bf62a1aea5f` and the r2 fixed point
+`sha256:297c93beed0792e98f59798b96cf524e3648408ab1f13c7f3565848a080b8070`. Each
+replay printed `verdict: IDENTICAL (every entry and the layer diffID agree)`:
+
+| image | image digest, layer (sha256) | entries | build job, replay job |
+| --- | --- | --- | --- |
+| `-cross-aarch64-r2` | `b4de0baef68f1af2bb65dc7e898d3772fb997c0b1ba27b4d42f16f4e7637ffa5`, layer `4ad9d062a3655038b9ef5e9a347ff147c806ae60246e44a827b51865e02a02eb` | 20358 | 161211639048, 161224439482 |
+| `-stage2-aarch64-r2` | `b2299665703051d0ec2c990a4b3043d9a8d1ab9b362aeaff9ae284fbcb6e8897`, layer `402a6af9c4bb41203ece6bdab76472c78ea9e9c4d2a97f618c55a54eece3d9e3` | 23272 | 161224439373, 161238930213 |
+| `-seed1-aarch64-r2` | `0cbcedbdd7ce091971e3a34a04279433f16340117ba82f8ce06b38339fb20304`, layer `aecdac89a4fe170f06e780fc2d6fccbc53ea3c5f49eb0a2e2d41e26b1f7d3a01` | 16744 | 161238930209, 161248546790 |
+
+The first revision is SUPERSEDED by them and stays published. Its three replays
+printed the same verdict on 2026-12-26, on branch `main`:
 
 | image | image digest, layer (sha256) | entries | replayed in run (`main` commit) |
 | --- | --- | --- | --- |
@@ -467,9 +502,10 @@ the fixed point is, observed: a pass whose input and output are one image. It
 needs no digest, pass name or registry written in Go code, and it follows the chain when
 `LB_COMMIT` or a script changes. A digest committed in the repository was the
 other choice; it would have to be bumped by hand after each new fixed point.
-Checked on the published images on 2026-12-26: `sha256:5a975a68...` passes
-(the seed3 statement), the stage2 image `sha256:ac47eccd...` is refused. The
-check trusts what the signing key signed; it does not rebuild anything.
+Checked on 2026-12-26 on the published images: `sha256:5a975a68...` (the
+first-revision fixed point) passes with the seed3 statement, the stage2 image
+`sha256:ac47eccd...` is refused. The r2 fixed point `sha256:297c93be...` passed
+the same check in run 52135380849. The check trusts what the signing key signed; it does not rebuild anything.
 `cosign verify-attestation` verifies the DSSE signature and predicate type and
 can apply a CUE or Rego policy (docs.sigstore.dev, "Verifying attestations");
 its documentation does not describe comparing the subject with a dependency,
@@ -496,7 +532,7 @@ of the tag, `SEED1_REV` in the workflows: `-seed1-r2`, `-seed2-r2`, `-seed3-r2`,
 changes one of them bumps the revision in the same PR, in every workflow that
 names it (`TestWorkflowTagsCarryTheRevision` refuses a disagreement or a tag left
 without it). The tags with no revision are the first one and stay as they are;
-the digests given above for M4 and M5 are theirs. The x86_64 `-cross` and
+their digests are among those marked SUPERSEDED above. The x86_64 `-cross` and
 `-stage2` images have had one revision only and carry none. Consequences: a rerun
 whose output is not bit-identical is refused; and the check and the tag write
 are two requests, so two concurrent publishers are not excluded by it (the
