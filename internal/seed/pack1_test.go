@@ -191,6 +191,15 @@ func TestSeed1RulesClaimLibcc1(t *testing.T) {
 	}
 }
 
+// A header no rule lists stops the split: it is not glibc's by default.
+func TestSeed1RulesRefuseAnUnlistedHeader(t *testing.T) {
+	in := layer(t, []tent{{name: "usr/include/stdio.h", body: "h"}, {name: "usr/include/mystery.h", body: "h"}})
+	rep, err := Pack1(in, Seed1Rules, t.TempDir())
+	if !errors.Is(err, ErrUnclaimed) || rep == nil || len(rep.Unclaimed) != 1 || rep.Unclaimed[0] != "usr/include/mystery.h" {
+		t.Errorf("report %+v, err %v, want only mystery.h unclaimed", rep, err)
+	}
+}
+
 // The versions of the pinned sources are written twice, in seed1/sources.txt
 // and in Seed1Rules: a bumped pin must not leave the artifacts mislabelled.
 func TestSeed1RulesFollowThePins(t *testing.T) {

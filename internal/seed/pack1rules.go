@@ -156,10 +156,38 @@ var Seed1Rules = []Pack1Rule{
 		Prefixes: []string{"bin/file", "include/magic.h", "share/misc", "lib/pkgconfig/libmagic.pc"},
 		Globs:    []string{"lib/libmagic*"}},
 
-	// glibc last: its headers are the catch-all of include/, which is safe
-	// only because every other owner of a header above is listed by name.
+	// glibc's headers are listed one by one: a pattern over include/ would
+	// give it, without a word, the header of a project nobody listed.
 	{Project: "gnu.org/glibc", Version: "2.41",
 		Prefixes: []string{
+			"include/a.out.h", "include/aio.h", "include/aliases.h", "include/alloca.h",
+			"include/ar.h", "include/argp.h", "include/argz.h", "include/assert.h",
+			"include/byteswap.h", "include/complex.h", "include/cpio.h", "include/ctype.h",
+			"include/dirent.h", "include/dlfcn.h", "include/elf.h", "include/endian.h",
+			"include/envz.h", "include/err.h", "include/errno.h", "include/error.h",
+			"include/execinfo.h", "include/fcntl.h", "include/features-time64.h",
+			"include/features.h", "include/fenv.h", "include/fmtmsg.h", "include/fnmatch.h",
+			"include/fpu_control.h", "include/fstab.h", "include/fts.h", "include/ftw.h",
+			"include/gconv.h", "include/getopt.h", "include/glob.h", "include/gnu-versions.h",
+			"include/grp.h", "include/gshadow.h", "include/iconv.h", "include/ieee754.h",
+			"include/ifaddrs.h", "include/inttypes.h", "include/langinfo.h", "include/lastlog.h",
+			"include/libgen.h", "include/libintl.h", "include/limits.h", "include/link.h",
+			"include/locale.h", "include/malloc.h", "include/math.h", "include/mcheck.h",
+			"include/memory.h", "include/mntent.h", "include/monetary.h", "include/mqueue.h",
+			"include/netdb.h", "include/nl_types.h", "include/nss.h", "include/obstack.h",
+			"include/paths.h", "include/poll.h", "include/printf.h", "include/proc_service.h",
+			"include/pthread.h", "include/pty.h", "include/pwd.h", "include/re_comp.h",
+			"include/regex.h", "include/regexp.h", "include/resolv.h", "include/sched.h",
+			"include/search.h", "include/semaphore.h", "include/setjmp.h", "include/sgtty.h",
+			"include/shadow.h", "include/signal.h", "include/spawn.h", "include/stab.h",
+			"include/stdbit.h", "include/stdc-predef.h", "include/stdint.h", "include/stdio.h",
+			"include/stdio_ext.h", "include/stdlib.h", "include/string.h", "include/strings.h",
+			"include/syscall.h", "include/sysexits.h", "include/syslog.h", "include/tar.h",
+			"include/termio.h", "include/termios.h", "include/tgmath.h", "include/thread_db.h",
+			"include/threads.h", "include/time.h", "include/ttyent.h", "include/uchar.h",
+			"include/ucontext.h", "include/ulimit.h", "include/unistd.h", "include/utime.h",
+			"include/utmp.h", "include/utmpx.h", "include/values.h", "include/wait.h",
+			"include/wchar.h", "include/wctype.h", "include/wordexp.h",
 			"lib/audit", "lib/gconv", "libexec/getconf", "share/i18n",
 			"include/arpa", "include/bits", "include/gnu", "include/net", "include/netash",
 			"include/netatalk", "include/netax25", "include/neteconet", "include/netinet",
@@ -168,7 +196,6 @@ var Seed1Rules = []Pack1Rule{
 			"include/sys", "include/scsi",
 		},
 		Globs: []string{
-			"include/*.h",
 			"lib/*crt1.o", "lib/crti.o", "lib/crtn.o",
 			"lib/ld-linux-*", "lib/libBrokenLocale*", "lib/libanl*", "lib/libc.*",
 			"lib/libc-*", "lib/libc_*", "lib/libdl*", "lib/libg.a", "lib/libm.*",
