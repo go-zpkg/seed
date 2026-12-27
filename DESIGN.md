@@ -242,8 +242,9 @@ result 1918 s. seed2 against seed3: IDENTICAL, 16734 entries (`verify-repro`
 of two GNU tars with `--hard-dereference --mtime=@0`). This was a local run of
 unpublished trees; the published images are below.
 
-Published, from main `39f6081d883488e41d94e74969ec931e0fa92c22` (PR #24),
-digests read from the job logs:
+First revision, published from main `39f6081d883488e41d94e74969ec931e0fa92c22`
+(PR #24), digests read from the job logs. Its seed1, seed2 and seed3 are
+SUPERSEDED by the second revision, below, and stay published:
 
 | image | digest | workflow run, job |
 |---|---|---|
@@ -315,6 +316,24 @@ The three repro jobs of the seed1 run passed. The seed1 digest
 SUPERSEDED by `75dffb5f...` (never deleted). seed1 against seed2 as published:
 653 entries differ, 16728 against 16733 entries (informative: another compiler
 built seed1).
+
+**Second revision (`r2`)**, the current one: the tools above work outside
+`/usr`. Published from main `1fc9282839cb55249632b2528bfc1bf62a1aea5f`, digests
+read from the job logs:
+
+| image | digest | workflow run, job |
+|---|---|---|
+| cross (`-cross`) | `sha256:805ebba7d0a6b1dec0fee254389e3965e6b1de883cf59153202c30e9b655dc89` (unchanged) | seed1.yml 52104802921, job 161116185360 |
+| stage2 (`-stage2`) | `sha256:ac47eccdd8e9961217c1dbff0a34608a7bc3f7fe55f952116e142353873c7da3` (unchanged) | seed1.yml 52104802921, job 161130023216 |
+| seed1 (`-seed1-r2`) | `sha256:033b339b49f7f8f7ea62a7f83a547c8ea7de12b07229807499a238dfa9368a48` | seed1.yml 52104802921, job 161140107435 |
+| seed2 (`-seed2-r2`) | `sha256:297c93beed0792e98f59798b96cf524e3648408ab1f13c7f3565848a080b8070` | seed2.yml 52120013033, job 161162460550 |
+| seed3 (`-seed3-r2`) | `sha256:297c93beed0792e98f59798b96cf524e3648408ab1f13c7f3565848a080b8070` (the same image as seed2) | seed2.yml 52120013033, job 161175923631 |
+
+The fixed point holds again: seed3 against seed2 is IDENTICAL, 16733 entries,
+layer `sha256:0b72f836beeb46207124b6e0583dc5386e464d231b8bc57d372b77d5141ef6b5`,
+and so is seed4 (job `fixpoint`, 161188934768, not published) against seed3. The
+three repro jobs of the seed1 run are IDENTICAL too. seed1 against seed2: 650
+entries differ (informative, as above).
 
 Superseded first measure (offload VM, 32 cores, JOBS=24):
 
