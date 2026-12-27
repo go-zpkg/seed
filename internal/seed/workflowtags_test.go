@@ -12,7 +12,7 @@ import (
 // native x86_64 roots and every aarch64 image, in the three spellings the
 // workflows use for the commit. The -cross and -stage2 x86_64 images and the
 // seed0 passes have no revision.
-var revisedTag = regexp.MustCompile(`/seed0:lb-(?:\$\{\{ (?:env\.LB_COMMIT|inputs\.lb-commit) \}\}|\$\{LB_COMMIT\})-(?:seed[123](?:-aarch64)?|(?:cross|stage2)-aarch64)(\S*(?: \S+ \}\})?)`)
+var revisedTag = regexp.MustCompile(`/seed0:lb-(?:\$\{\{ (?:env\.LB_COMMIT|inputs\.lb-commit) \}\}|\$\{LB_COMMIT\})-(?:seed[123](?:-aarch64)?|(?:cross|stage2)-aarch64)(\S*(?: \S+ \}\}\S*)?)`)
 
 // Every workflow that names a revised image names the same revision, and no
 // reference leaves it out: a missed one would pull, or refuse to replace, the
