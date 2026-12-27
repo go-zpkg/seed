@@ -54,8 +54,13 @@ func TestWorkflowTagsCarryTheRevision(t *testing.T) {
 		// without it would end the tag in "-", and another action would ignore it.
 		for _, step := range strings.Split(string(b), "\n      - ")[1:] {
 			native := strings.HasPrefix(step, "uses: ./.github/actions/native-aarch64-build\n")
-			if passes := strings.Contains(step, "\n          seed1-rev: ${{ env.SEED1_REV }}\n"); passes != native {
-				t.Errorf("%s: a step passes seed1-rev: %v, calls native-aarch64-build: %v:\n%.120s", rel, passes, native, step)
+			// The split took the newline that ends the step.
+			passes := strings.Contains(step+"\n", "\n          seed1-rev: ${{ env.SEED1_REV }}\n")
+			if native && !passes {
+				t.Errorf("%s: a native-aarch64-build step does not pass seed1-rev:\n%.120s", rel, step)
+			}
+			if !native && strings.Contains(step, " seed1-rev:") {
+				t.Errorf("%s: a step other than native-aarch64-build passes seed1-rev:\n%.120s", rel, step)
 			}
 		}
 		for _, m := range revs {
