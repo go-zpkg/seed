@@ -10,7 +10,7 @@
 #
 #   /in/mirror   the seed0-sources distfile mirror
 #   /in/s1src    the verified seed1-sources (glibc, linux, coreutils, findutils)
-#   /in/toolchain.sh   the gcc recipe shared with native.sh
+#   /in/toolchain.sh   the recipes shared with native.sh (gcc, file)
 #
 # Everything is installed with DESTDIR=$O into an empty tree, so a file that the
 # rebuild does not produce is absent from the result (nothing is inherited from
@@ -20,8 +20,8 @@
 #
 # The recipes are those of cross.sh, stage2.sh and native.sh with the cross
 # machinery removed (host = build = target). That duplication is deliberate: the
-# M3 scripts are part of the published seed1 provenance (native.sh only gains the
-# shared gcc pass 3 from toolchain.sh).
+# M3 scripts are part of the published seed1 provenance. What both must build the
+# same way is in toolchain.sh.
 set -eu
 
 JOBS=${JOBS:-4}
@@ -158,9 +158,9 @@ coreutils() {
 	mv "$O/usr/bin/chroot" "$O/usr/sbin/chroot"
 }
 diffutils() { gnu diffutils-3.10 diffutils-3.10.tar.xz; }
+# The recipe is toolchain.sh's, the one native.sh runs.
 file_() {
-	gnu file-5.44 file-5.44.tar.gz
-	rm -f "$O/usr/lib/libmagic.la"
+	DEST=$O withcc toolchain_file
 }
 findutils() { gnu findutils-4.10.0 findutils-4.10.0.tar.xz --localstatedir=/var/lib/locate; }
 gawk_() {
@@ -236,7 +236,8 @@ perl_() {
 osvers='seed'
 cf_time='$(TZ=UTC date -d "@$SOURCE_DATE_EPOCH")'
 EOF
-	sh Configure -des -Dprefix=/usr -Dvendorprefix=/usr -Duseshrplib \
+	# userelocatableinc, and no vendorprefix: see native.sh.
+	sh Configure -des -Dprefix=/usr -Duserelocatableinc \
 		-Dcc=gcc -Dcf_by=seed -Dcf_email=seed@localhost -Dperladmin=root \
 		-Dmyhostname=localhost -Dmydomain=.local -Dmyuname=x86_64-seed-linux-gnu \
 		-Dman1dir=none -Dman3dir=none
@@ -266,7 +267,8 @@ nat() {
 	make DESTDIR="$O" install
 }
 
-bison_() { nat bison-3.8.2 bison-3.8.2.tar.xz; }
+# The options are those of native.sh, which gives the reasons.
+bison_() { nat bison-3.8.2 bison-3.8.2.tar.xz --enable-relocatable ac_cv_path_M4=m4; }
 
 gettext_() {
 	unpack gettext-0.26.tar.xz
@@ -289,6 +291,7 @@ sanity() {
 	test -L "$O/lib64" && test -x "$O/usr/bin/gcc" && test -x "$O/usr/bin/perl"
 	test -z "$(find "$O" -type l -lname "$O/*")"
 	rm -f dummy dummy.c
+	DEST=$O relocated_check
 	# glibc's native install ran ldconfig into $O; that cache describes the
 	# libraries as they were at that step, not the final tree. seed1 has none.
 	rm -f "$O/etc/ld.so.cache"

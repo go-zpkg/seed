@@ -20,8 +20,8 @@ name: seed1
 #   native         ghcr.io/go-zpkg/seed0:lb-<commit>-seed1
 #                  the seed1 root: the stage2 sysroot alone (merged-usr, glibc
 #                  2.41, gcc 15.2.0) plus a native gcc 15.2.0 pass 3 (the recipe
-#                  of seed1/toolchain.sh), native perl, Python 3.11.1, bison,
-#                  gettext and texinfo, by seed1/native.sh.
+#                  of seed1/toolchain.sh), native file, perl, Python 3.11.1,
+#                  bison, gettext and texinfo, by seed1/native.sh.
 #
 # Manual only: a publish is a decision, not a side effect of a push.
 # No build job reaches the network: they pull this artifact and seed0 by digest.
