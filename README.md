@@ -357,8 +357,9 @@ there is no Sigstore or GitHub-issued identity behind `builder.id` or the runner
 image; they are what the workflow reported, signed by the key above. Trust
 rests on that key and on the replay, not on a third-party builder.
 
-An image is tagged only after its signature and attestation are pushed (it is
-pushed by digest first), so a tag that resolves always has them.
+An image is tagged only after its signature, and for a `seed0` stage its
+attestation, are pushed (it is pushed by digest first), so a tag that resolves
+always has them.
 
 ## Signing, and what stops without the key
 

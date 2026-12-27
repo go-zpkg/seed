@@ -9,6 +9,8 @@ live-bootstrap is pinned at `390b0f2633f1fbcf0da8120fae580df6ab81e178`
 1. This repository, `go-zpkg/seed`, is the public root of the process.
 2. aarch64 is cross-built from the x86 seed, then rebuilt natively on an arm
    runner. A native hex0-aarch64 chain is an optional cross-check (M7).
+   (As delivered in M5: gcc and the build tools are rebuilt natively; glibc,
+   binutils and the base userland stay cross-built.)
 3. GitHub-hosted runners only, so anyone can replay. No GARM, no LAN zot as an
    origin.
 4. The i686 musl stage stays internal in `ghcr.io/go-zpkg/seed0`. packages
@@ -80,9 +82,10 @@ seconds), with 4 cores and 106 GB free of 145 GB on `/`, which also holds
 2. M2: pass2 and pass3 to gcc-15.2; a second clean run, digests compared.
 3. M3: linux-headers, glibc 2.41, cross binutils/gcc to x86_64-gnu -> seed1.
 4. M4: native x86_64 rebuild of seed1 (fixpoint compare).
-5. M5: aarch64 cross from the x86_64 fixed point, then native rebuild on arm.
-6. M6: packages reads seed1; go-pkgx staging removed; a gate refuses any
-   go-pkgx reference.
+5. M5: aarch64 cross from the x86_64 fixed point, then gcc and the build tools
+   rebuilt natively on arm.
+6. M6: seed1 published as zpkg packages, which packages reads; go-pkgx staging
+   removed; a gate refuses any go-pkgx reference.
 7. M7 (optional): native stage0-posix aarch64 to M2-Planet.
 
 ### M3 plan (owner decisions, 2026-12-22)
