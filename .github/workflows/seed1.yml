@@ -17,7 +17,7 @@ name: seed1
 #                  the cross image plus libstdc++, the base userland (bash,
 #                  coreutils, make, ...) cross-built into /seed1/sysroot, and the
 #                  native binutils and gcc 15.2.0 pass 2, by seed1/stage2.sh.
-#   native         ghcr.io/go-zpkg/seed0:lb-<commit>-seed1
+#   native         ghcr.io/go-zpkg/seed0:lb-<commit>-seed1-<rev>
 #                  the seed1 root: the stage2 sysroot alone (merged-usr, glibc
 #                  2.41, gcc 15.2.0) plus a native gcc 15.2.0 pass 3 (the recipe
 #                  of seed1/toolchain.sh), native file, perl, Python 3.11.1,
@@ -47,6 +47,10 @@ env:
   # Bumped, in the same PR, with any change to seed1/sources.txt: tags are
   # immutable, so a changed pin list needs a new tag.
   SEED1_SOURCES_TAG: s3
+  # The revision of the seed1 images (DESIGN.md, "Tags"). Bumped, in the same PR
+  # and in every workflow that names it, with any change to seed1/*.sh that
+  # changes an image: a published tag is never moved nor deleted.
+  SEED1_REV: r2
 
 jobs:
   seed1-sources:
@@ -424,7 +428,7 @@ jobs:
           OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         run: >
           "$RUNNER_TEMP/seedtool" publish
-          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed1
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed1-${{ env.SEED1_REV }}
           --no-replace
           --dir "$RUNNER_TEMP/root/seed1/sysroot"
           --predicate "$RUNNER_TEMP/predicate.json"
@@ -659,6 +663,6 @@ jobs:
         run: >
           test -n "$PUBLISHED" &&
           "$RUNNER_TEMP/seedtool" verify-repro
-          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed1
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed1-${{ env.SEED1_REV }}
           --expect-digest "$PUBLISHED"
           --dir "$RUNNER_TEMP/root/seed1/sysroot"

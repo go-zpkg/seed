@@ -349,7 +349,7 @@ Superseded first measure (offload VM, 32 cores, JOBS=24):
 `aarch64-seed-linux-gnu` toolchain and userland from the x86_64 side. It runs
 the two seed1 jobs that make a self-hosting sysroot, `cross.sh` then
 `stage2.sh`, with `SEED_ARCH=aarch64`, and publishes
-`seed0:lb-<commit>-cross-aarch64` and `-stage2-aarch64` (signed, with
+`seed0:lb-<commit>-cross-aarch64-<rev>` and `-stage2-aarch64-<rev>` (signed, with
 provenance). Both images are an x86_64 root carrying an aarch64 sysroot in
 `/seed1/sysroot`, and their configs name no platform.
 
@@ -381,7 +381,7 @@ digest and runs `seed1/native.sh`, the script of the x86_64 seed1, with
 pass 3 built natively by the recipe `toolchain.sh` (the multilib edit is the
 aarch64 one; `seed2.sh` sets no `SEED_ARCH` and runs the x86_64 command), then
 perl, Python, bison, gettext and texinfo. The tree is published as
-`seed0:lb-<commit>-seed1-aarch64`, as the root of the image, signed, with
+`seed0:lb-<commit>-seed1-aarch64-<rev>`, as the root of the image, signed, with
 provenance and `--no-replace`. `repro-native-aarch64` rebuilds it without the
 signing key and compares.
 
@@ -489,8 +489,15 @@ what differs by architecture. Archive members do not count toward it.
 **Tags.** Every `publish` of a rootfs, x86_64 and aarch64, has `--no-replace`:
 a tag naming the same digest passes, a tag naming another digest refuses, and
 so does a registry that cannot say. The mirror and seed1-sources keep
-`--no-overwrite`, which refuses any existing tag. Consequences: a change that
-changes an image needs its tag deleted by hand (or a new `LB_COMMIT`); a rerun
+`--no-overwrite`, which refuses any existing tag. Published tags are never moved
+and never deleted. So the images `seed1/*.sh` changes carry a revision at the end
+of the tag, `SEED1_REV` in the workflows: `-seed1-r2`, `-seed2-r2`, `-seed3-r2`,
+`-cross-aarch64-r2`, `-stage2-aarch64-r2`, `-seed1-aarch64-r2`. A change that
+changes one of them bumps the revision in the same PR, in every workflow that
+names it (`TestWorkflowTagsCarryTheRevision` refuses a disagreement or a tag left
+without it). The tags with no revision are the first one and stay as they are;
+the digests given above for M4 and M5 are theirs. The x86_64 `-cross` and
+`-stage2` images have had one revision only and carry none. Consequences: a rerun
 whose output is not bit-identical is refused; and the check and the tag write
 are two requests, so two concurrent publishers are not excluded by it (the
 workflows' concurrency groups are what keep them apart). The digest compared is
