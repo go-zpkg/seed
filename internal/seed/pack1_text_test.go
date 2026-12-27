@@ -11,6 +11,14 @@ import (
 	"time"
 )
 
+// answers fails the test when the call under test crashed instead of returning:
+// a file of the layer, however odd, gets a result or a refusal. Deferred.
+func answers(t *testing.T) {
+	if p := recover(); p != nil {
+		t.Errorf("crashed instead of answering: %v", p)
+	}
+}
+
 func TestRelocateText(t *testing.T) {
 	const x, plain = 0o755, 0o644
 	long := "#!/usr/bin/perl\n" + strings.Repeat("print 1;\n", 1000)
@@ -44,6 +52,7 @@ func TestRelocateText(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
+			defer answers(t)
 			want := c.want
 			if want == "" {
 				want = c.in
@@ -88,6 +97,7 @@ func TestRelocateTextRefusals(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
+			defer answers(t)
 			size := c.size
 			if size == 0 {
 				size = int64(len(c.in))
