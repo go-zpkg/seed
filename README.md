@@ -9,7 +9,8 @@ The design is in [DESIGN.md](DESIGN.md); the tracking issue is go-zpkg/seed#1.
 
 Milestones M1 to M5 are published: the live-bootstrap passes, the x86_64
 toolchain up to its fixed point (seed2 == seed3), and the aarch64 toolchain
-cross-built from that fixed point and rebuilt natively on arm. Next is M6,
+cross-built from that fixed point, with gcc then rebuilt natively on arm.
+aarch64 has no fixed point of its own yet. Next is M6,
 publishing seed1 as zpkg packages: the packages go-zpkg distributes today are
 not built from this seed yet.
 
@@ -44,7 +45,7 @@ verifies its signature.
 | `ghcr.io/go-zpkg/seed0:lb-<commit>-seed2`, `-seed3` | M4: the same toolchain and userland, each rebuilt inside the image before it; both tags name one digest, the fixed point |
 | `ghcr.io/go-zpkg/seed0:lb-<commit>-cross-aarch64` | M5: x86_64 root with a cross-built aarch64 sysroot in `/seed1/sysroot` |
 | `ghcr.io/go-zpkg/seed0:lb-<commit>-stage2-aarch64` | M5: the same, after the stage that makes the sysroot self-hosting |
-| `ghcr.io/go-zpkg/seed0:lb-<commit>-seed1-aarch64` | M5: the aarch64 tree rebuilt natively on an arm runner, as the root of the image (`linux/arm64`) |
+| `ghcr.io/go-zpkg/seed0:lb-<commit>-seed1-aarch64` | M5: the aarch64 tree with gcc and the build tools rebuilt natively on an arm runner, as the root of the image (`linux/arm64`); glibc, binutils and the base userland are the cross-built ones |
 
 ### seed1-sources (M3)
 
@@ -213,7 +214,7 @@ and `seed1/stage2.sh` with `SEED_ARCH=aarch64` and publishes
 `ghcr.io/go-zpkg/seed0:lb-<commit>-cross-aarch64` and `-stage2-aarch64` (signed,
 with provenance). Nothing built for aarch64 runs in these two jobs.
 
-`native-aarch64` then rebuilds seed1 natively on an arm runner
+`native-aarch64` then runs the seed1 native stage on an arm runner
 (`seed1/native.sh` with `SEED_ARCH=aarch64`, the stage2 sysroot as `/`),
 compiles and runs a C and a C++ program in a container made of the result alone
 with no network, and publishes it as `-seed1-aarch64` (`linux/arm64`);
