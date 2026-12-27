@@ -153,20 +153,30 @@ setuid/setgid mode, a duplicate name, an entry below a symlink, a `..` after a
 name in a symlink target, a bound exceeded (entries, names, per-entry and
 total bytes, for every entry), or a rule that claims nothing is a refusal, not a
 skip. Extended attributes are dropped. Output is staged and promoted only on
-success; `ListPacks` refuses a hidden leftover of a killed run. Of the linker scripts (`GNU ld script`), only the three glibc
-installs (`lib/libc.so`, `lib/libm.so`, `lib/libm.a`) have their absolute
-paths rewritten, to be relative to the artifact. Documentation, man, info and locale trees are
+success; `ListPacks` refuses a hidden leftover of a killed run and anything that
+is not a regular file.
+
+A tarball holds `<project>/v<version>/<path>`, the layout the zpkg installer
+extracts, under headers written anew: only the name, type, mode, size, date and
+link target of the image's entry are carried. An artifact is installed away from
+`/usr`, so the texts that name that prefix are rewritten where the format has a
+relative form: glibc's three linker scripts (`lib/libc.so`, `lib/libm.so`,
+`lib/libm.a`), the `.pc` files (`${pcfiledir}/../..`) and interpreter lines
+(`#!/usr/bin/env X`). A path in the body of a script, or compiled into a program,
+is not rewritten. Documentation, man, info and locale trees and `lib/*.la` are
 dropped on purpose: they are not build inputs. `seedtool image publish-packs` then
 signs and publishes each tarball with `zpkb publish` to
-`oci://ghcr.io/go-zpkg/seed1-packages` and writes `seed.lock`:
+`oci://ghcr.io/go-zpkg/seed1-packages`, reads the published digest back and
+compares it with the local tarball's, and writes `seed.lock`:
 
     {"version":1,"registry":"oci://...","key":"<public key>","source":"<image@digest>",
      "artifacts":[{"project":"gnu.org/gcc","version":"15.2.0","platform":"linux/x86-64","digest":"sha256:..."}]}
 
-The lock names no registry that is trusted by itself: a consumer accepts an
-artifact only if its digest is in the lock and its signature verifies under the
-lock's key, whichever registry serves it. go-zpkg/packages commits the lock.
-The lock is written only if every publish succeeded.
+The lock names no registry that is trusted by itself: a consumer is to accept an
+artifact only if its (project, version, platform, digest) is in the lock and its
+signature verifies under the lock's key, whichever registry serves it. The
+repository that builds from the artifacts commits the lock.
+The lock is written only if every publish succeeded and was read back unchanged.
 
 ### M4: seed2, seed3 and the fixed point
 

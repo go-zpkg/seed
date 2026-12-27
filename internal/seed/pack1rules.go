@@ -18,11 +18,14 @@ var Seed1Rules = []Pack1Rule{
 	// translations, and the .mo catalogues are the largest single group of
 	// files in the image. etc/rpc and var/db are glibc's run-time
 	// configuration and nss_db Makefile, outside the /usr prefix the artifacts
-	// are relocated to.
+	// are relocated to. The libtool archives of lib/ name /usr and the build
+	// directory, and libtool reads them before the library itself: zpkb drops
+	// them from what it builds too. Those below lib/ (texinfo's modules, gcc's
+	// plugins) are kept, their own program opens them.
 	{Drop: true, Prefixes: []string{
 		"share/doc", "share/info", "share/man", "share/locale", "man",
 		"etc/rpc", "var/db",
-	}},
+	}, Globs: []string{"lib/*.la"}},
 
 	// The kernel UAPI headers (linux-6.12.120 `make headers`). scsi/ is shared
 	// with glibc, which owns the three headers named below.

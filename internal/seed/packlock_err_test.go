@@ -1,11 +1,14 @@
 package seed
 
 import (
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 const (
@@ -88,19 +91,36 @@ func TestListPacksUnreadable(t *testing.T) {
 }
 
 func TestListPacksUndigestable(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("symlinks")
-	}
 	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "x"), 0o755); err != nil {
+	writePack(t, dir, "x", "1", "a")
+	// a tarball that opens, then fails to read (a bad disk).
+	boom := errors.New("read failed")
+	old := openPack
+	t.Cleanup(func() { openPack = old })
+	openPack = func(string) (io.ReadCloser, error) { return io.NopCloser(iotest.ErrReader(boom)), nil }
+	if _, err := ListPacks(dir); !errors.Is(err, boom) {
+		t.Fatalf("want a read error, got %v", err)
+	}
+}
+
+// A consumer builds paths from the names of a lock.
+func TestValidateRefusesUnusableNames(t *testing.T) {
+	good := PackLockItem{"gnu.org/gcc", "15.2.0", "linux/x86-64", dg}
+	check := func(it PackLockItem) error {
+		l := &PackLock{Version: 1, Registry: "oci://r/x", Key: "K", Source: testSource, Artifacts: []PackLockItem{it}}
+		return l.Validate()
+	}
+	if err := check(good); err != nil {
 		t.Fatal(err)
 	}
-	// a directory behind a tarball name opens, then fails to read.
-	if err := os.Symlink(t.TempDir(), filepath.Join(dir, "x", "v1.tar.gz")); err != nil {
-		t.Skip(err)
-	}
-	if _, err := ListPacks(dir); err == nil || !strings.Contains(err.Error(), "directory") {
-		t.Fatalf("want a read error, got %v", err)
+	for _, bad := range []string{"../x", "a/../x", "/a", "a/", "a//b", ".a", "a b", "a\nb", "-a", "a:b", "a@b", "é"} {
+		for i := range 3 {
+			it := good
+			*[]*string{&it.Project, &it.Version, &it.Platform}[i] = bad
+			if err := check(it); err == nil || !strings.Contains(err.Error(), "a name holds more") {
+				t.Errorf("field %d = %q: err = %v", i, bad, err)
+			}
+		}
 	}
 }
 

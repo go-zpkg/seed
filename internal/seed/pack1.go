@@ -15,7 +15,8 @@ import (
 
 // Pack1 repackages the seed1 rootfs (one merged /usr tree, no per-package
 // record of what installed what) into prefix-relocatable <project>/v<version>
-// tarballs, the shape zpkb and zpkx install.
+// tarballs, the shape zpkb and zpkx install: every entry of a tarball lies under
+// <project>/v<version>/, which is where the installer looks for it.
 //
 // Ownership is a TABLE (Pack1Rules), and the table is closed: a path no rule
 // claims refuses the whole run, naming the paths. A split that dropped or
@@ -196,7 +197,7 @@ func Pack1With(r io.Reader, rules []Pack1Rule, create PackCreator) (*Pack1Report
 			continue
 		}
 		if h.Typeflag == tar.TypeDir {
-			continue // a project's directories come from its files
+			continue // a project's directories come from its files; an empty one is lost
 		}
 		if dropped(rules, rel) {
 			rep.Dropped++
@@ -245,20 +246,28 @@ func Pack1With(r io.Reader, rules []Pack1Rule, create PackCreator) (*Pack1Report
 		if err != nil {
 			return fail(err)
 		}
-		oh := *h
-		oh.Name = rel
-		oh.Uid, oh.Gid, oh.Uname, oh.Gname = 0, 0, "", ""
-		oh.Format = tar.FormatPAX
-		// Extended attributes (file capabilities, SELinux labels) are not part
-		// of what the seed1 build promises: none is carried into a pack.
-		oh.PAXRecords, oh.Xattrs = nil, nil
+		// The header is built from nothing, so only these fields of the layer
+		// reach a pack that will be signed: no owner, no extended attribute (file
+		// capabilities, SELinux labels), no device number, no other date.
+		oh := tar.Header{
+			Typeflag: h.Typeflag,
+			Name:     rules[owner].Project + "/v" + rules[owner].Version + "/" + rel,
+			Size:     h.Size,
+			Mode:     h.Mode,
+			ModTime:  h.ModTime,
+			Format:   tar.FormatPAX,
+		}
+		if h.Typeflag == tar.TypeSymlink {
+			oh.Linkname = h.Linkname
+		}
 		key := rules[owner].Project + "@" + rules[owner].Version
 		if h.Typeflag == tar.TypeReg {
-			// Only the linker scripts glibc installs are rewritten, and only when
-			// small: that one is buffered, bounded by maxLinkerScript. Everything
-			// else is streamed, so a layer whose digest is not yet checked cannot
-			// make this process hold a file in memory, and no other file that
-			// merely mentions "GNU ld script" is altered.
+			// What is rewritten is buffered and bounded: the linker scripts glibc
+			// installs (maxLinkerScript), pkg-config files and the first line of
+			// a script (relocateText). Everything else is streamed, so a layer
+			// whose digest is not yet checked cannot make this process hold a
+			// file in memory, and no other file that merely mentions "GNU ld
+			// script" is altered.
 			if linkerScripts[rel] && h.Size <= maxLinkerScript {
 				body, err := io.ReadAll(io.LimitReader(tr, maxLinkerScript+1))
 				if err != nil {
@@ -279,10 +288,18 @@ func Pack1With(r io.Reader, rules []Pack1Rule, create PackCreator) (*Pack1Report
 					return fail(fmt.Errorf("%q: %w", name, err))
 				}
 			} else {
+				body, size, changed, err := relocateText(rel, h.Mode, h.Size, tr)
+				if err != nil {
+					return fail(fmt.Errorf("%q: %w", name, err))
+				}
+				if changed {
+					rep.Relocate = append(rep.Relocate, rules[owner].Project+":"+rel)
+				}
+				oh.Size = size
 				if err := s.tw.WriteHeader(&oh); err != nil {
 					return fail(fmt.Errorf("%q: %w", name, err))
 				}
-				if _, err := io.Copy(s.tw, tr); err != nil {
+				if _, err := io.Copy(s.tw, body); err != nil {
 					return fail(fmt.Errorf("%q: %w", name, err))
 				}
 			}
@@ -420,7 +437,7 @@ func summarise(paths []string, limit int) string {
 const maxLinkerScript = 4096
 
 // linkerScripts are the files of glibc that are linker scripts, relative to
-// /usr. Nothing else is rewritten.
+// /usr. No other file is treated as one.
 var linkerScripts = map[string]bool{"lib/libc.so": true, "lib/libm.so": true, "lib/libm.a": true}
 
 // RelocateLinkerScript rewrites a glibc linker script (libc.so, libm.so) so

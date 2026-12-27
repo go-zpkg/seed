@@ -46,11 +46,18 @@ var digestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 // recipe file line by line, so a space or a newline would add lines to it.
 var sourceRE = regexp.MustCompile(`^[!-?A-~]+@sha256:[0-9a-f]{64}$`)
 
-// relPath and marshalIndent are filepath.Rel and json.MarshalIndent; variables
-// only so a test can make them fail, which the arguments used here cannot.
+// itemRE is what a project, a version or a platform may be: a consumer builds
+// registry paths and file paths from them, so no space, no control character, no
+// empty element and none that starts with a dot.
+var itemRE = regexp.MustCompile(`^[0-9A-Za-z_][0-9A-Za-z._+~-]*(/[0-9A-Za-z_][0-9A-Za-z._+~-]*)*$`)
+
+// relPath, marshalIndent and openPack are filepath.Rel, json.MarshalIndent and
+// os.Open; variables only so a test can make them, or a read, fail, which the
+// arguments used here cannot.
 var (
 	relPath       = filepath.Rel
 	marshalIndent = json.MarshalIndent
+	openPack      = func(p string) (io.ReadCloser, error) { return os.Open(p) }
 )
 
 // Validate refuses a lock that a consumer could not use unambiguously.
@@ -74,6 +81,9 @@ func (l *PackLock) Validate() error {
 	for _, a := range l.Artifacts {
 		if a.Project == "" || a.Version == "" || a.Platform == "" {
 			return fmt.Errorf("seed.lock entry %+v is incomplete", a)
+		}
+		if !itemRE.MatchString(a.Project) || !itemRE.MatchString(a.Version) || !itemRE.MatchString(a.Platform) {
+			return fmt.Errorf("seed.lock entry %q %q %q: a name holds more than letters, digits and . _ + ~ - between slashes", a.Project, a.Version, a.Platform)
 		}
 		if !digestRE.MatchString(a.Digest) {
 			return fmt.Errorf("seed.lock entry %s %s: digest %q is not sha256:<64 hex>", a.Project, a.Version, a.Digest)
@@ -132,6 +142,11 @@ func ListPacks(dir string) ([]PackFile, error) {
 		if p != dir && strings.HasPrefix(d.Name(), ".") {
 			return fmt.Errorf("%s is hidden: a leftover of an interrupted run, remove it", p)
 		}
+		// Pack1 writes regular files. A symlink would have the bytes of another
+		// file signed, or that file overwritten by the recipe.
+		if !d.IsDir() && !d.Type().IsRegular() {
+			return fmt.Errorf("%s is not a regular file", p)
+		}
 		if d.IsDir() || strings.HasSuffix(p, ".tar.gz.recipe") {
 			return nil
 		}
@@ -145,7 +160,7 @@ func ListPacks(dir string) ([]PackFile, error) {
 		if i < 0 || !strings.HasPrefix(base, "v") || !strings.HasSuffix(base, ".tar.gz") {
 			return fmt.Errorf("%s is not <project>/v<version>.tar.gz", rel)
 		}
-		f, err := os.Open(p)
+		f, err := openPack(p)
 		if err != nil {
 			return err
 		}

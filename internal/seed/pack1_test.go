@@ -44,6 +44,20 @@ func layer(t *testing.T, es []tent) *bytes.Reader {
 	return bytes.NewReader(b.Bytes())
 }
 
+// inPack is the path of a tarball entry below the <project>/v<version>/ the
+// installer looks for; an entry outside it fails the test. The tarball itself is
+// <out>/<project>/v<version>.tar.gz, which is where the expected one is read.
+func inPack(t *testing.T, tarball, entry string) string {
+	t.Helper()
+	stem := filepath.ToSlash(strings.TrimSuffix(tarball, ".tar.gz"))
+	v := stem[strings.LastIndex(stem, "/"):]
+	project, rel, ok := strings.Cut(entry, v+"/")
+	if !ok || project == "" || !strings.HasSuffix(stem, "/"+project+v) {
+		t.Errorf("%s: entry %q is not under <project>%s/", tarball, entry, v)
+	}
+	return rel
+}
+
 func readPack(t *testing.T, p string) map[string]string {
 	t.Helper()
 	f, err := os.Open(p)
@@ -66,7 +80,7 @@ func readPack(t *testing.T, p string) map[string]string {
 			t.Fatal(err)
 		}
 		b, _ := io.ReadAll(tr)
-		got[h.Name] = string(b)
+		got[inPack(t, p, h.Name)] = string(b)
 	}
 }
 
@@ -163,7 +177,7 @@ func TestRelocateLinkerScript(t *testing.T) {
 
 // Files only the native gcc pass of seed1/native.sh installs.
 func TestSeed1RulesClaimLibcc1(t *testing.T) {
-	for _, rel := range []string{"lib/libcc1.so", "lib/libcc1.so.0.0.0", "lib/libcc1.la", "lib/gcc/x86_64-seed-linux-gnu/15.2.0/plugin/libcp1plugin.so"} {
+	for _, rel := range []string{"lib/libcc1.so", "lib/libcc1.so.0.0.0", "lib/gcc/x86_64-seed-linux-gnu/15.2.0/plugin/libcp1plugin.la", "lib/gcc/x86_64-seed-linux-gnu/15.2.0/plugin/libcp1plugin.so"} {
 		owner := ""
 		for _, r := range Seed1Rules {
 			if r.claims(rel) {

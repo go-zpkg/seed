@@ -23,8 +23,9 @@ func pack1Cmd(getenv func(string) string, pin string) *cobra.Command {
 		Short: "split a signed seed1 image into <project>/v<version>.tar.gz artifacts",
 		Long: "Streams the layer of the image under --ref (signature verified under the pinned key,\n" +
 			"manifest digest equal to --expect-digest) and writes one tarball per project into\n" +
-			"--out, relocated to its own prefix. A path that no rule of the ownership table owns\n" +
-			"refuses the run.",
+			"--out. Every entry is under <project>/v<version>/, where the artifact installer looks,\n" +
+			"and links, linker scripts, pkg-config files and script interpreters no longer name\n" +
+			"/usr. A path that no rule of the ownership table owns refuses the run.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			// An empty or malformed digest would turn the pin into "whatever the
@@ -73,6 +74,7 @@ func pack1Cmd(getenv func(string) string, pin string) *cobra.Command {
 			for _, r := range rep.Relocate {
 				fmt.Fprintf(w, "  relocated %q\n", r)
 			}
+			fmt.Fprintf(w, "  %d entries left out (the table's Drop rules, the image layout)\n", rep.Dropped)
 			return nil
 		},
 	}

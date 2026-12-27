@@ -154,7 +154,7 @@ func TestPack1MakesAbsoluteLinksRelative(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		links[h.Name] = h.Linkname
+		links[inPack(t, f.Name(), h.Name)] = h.Linkname
 	}
 	if links["bin/bzcmp"] != "bzdiff" {
 		t.Errorf("packed links = %v", links)

@@ -3,8 +3,9 @@ name: seed1-packages
 # seed1-packages: repackage the published seed1 root image into signed zpkg
 # artifacts, one per project (glibc, gcc, binutils, coreutils, ...), in the
 # registry ghcr.io/go-zpkg/seed1-packages, and emit seed.lock: the registry, the
-# trusted public key and the digest of every artifact. go-zpkg/packages commits
-# that lock file; the artifact library accepts a seed only if it matches it.
+# trusted public key and the digest of every artifact, each read back from the
+# registry after its publish. The lock is meant to be reviewed and committed by
+# the repository that builds from these artifacts.
 #
 # The split is by seedtool's reviewed rules (internal/seed/pack1rules.go): every
 # file of the image belongs to exactly one project, or the run refuses.

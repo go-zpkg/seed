@@ -12,7 +12,14 @@ import (
 	"testing"
 
 	"github.com/go-attest/sign"
+	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/registry"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/empty"
+	"github.com/google/go-containerregistry/pkg/v1/mutate"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/static"
+	"github.com/google/go-containerregistry/pkg/v1/types"
 
 	"github.com/go-zpkg/seed/internal/seed"
 )
@@ -195,8 +202,29 @@ func TestPublishPacksCommand(t *testing.T) {
 	key, pin := keyFile()
 	other, _ := keyFile()
 	src := "ghcr.io/o/seed@sha256:" + strings.Repeat("a", 64)
+	// true(1) stands for a zpkb that published; what it published is put in the
+	// registry here, because the command reads it back.
+	srv := httptest.NewServer(registry.New())
+	t.Cleanup(srv.Close)
+	to := "oci://" + strings.TrimPrefix(srv.URL, "http://") + "/o/p"
+	serve := func(layer string) {
+		t.Helper()
+		img, err := mutate.AppendLayers(empty.Image, static.NewLayer([]byte(layer), types.OCILayer))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ref, err := name.NewTag(strings.TrimPrefix(to, "oci://") + "/gnu.org/gcc:15.2.0-habc")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := remote.WriteIndex(ref, mutate.AppendManifests(empty.Index, mutate.IndexAddendum{
+			Add: img, Descriptor: v1.Descriptor{Platform: &v1.Platform{OS: "linux", Architecture: "amd64"}},
+		})); err != nil {
+			t.Fatal(err)
+		}
+	}
 	argsWith := func(key, dir, lock, zpkb string) []string {
-		return []string{"image", "publish-packs", "--dir", dir, "--to", "oci://ghcr.io/o/p", "--sign-key", key, "--source", src, "--lock-out", lock, "--zpkb", zpkb}
+		return []string{"image", "publish-packs", "--dir", dir, "--to", to, "--sign-key", key, "--source", src, "--lock-out", lock, "--zpkb", zpkb}
 	}
 	args := func(dir, lock, zpkb string) []string { return argsWith(key, dir, lock, zpkb) }
 	// A key that is not the trusted one, or none at all, publishes nothing: with
@@ -217,6 +245,15 @@ func TestPublishPacksCommand(t *testing.T) {
 	}
 	dir := packsDir(t)
 	lock := filepath.Join(t.TempDir(), "seed.lock")
+	// A registry that serves other bytes than the split wrote: no lock.
+	serve("other bytes")
+	if _, err := noPanic(t, pin, args(dir, lock, yes)...); err == nil || !strings.Contains(err.Error(), "serves no") {
+		t.Errorf("other bytes published: err = %v", err)
+	}
+	if _, err := os.Stat(lock); err == nil {
+		t.Error("a lock was written for bytes the registry does not serve")
+	}
+	serve("tarball")
 	out, err := runPinned(t, noEnv, pin, args(dir, lock, yes)...)
 	if err != nil {
 		t.Fatal(err)
@@ -240,9 +277,8 @@ func TestPublishPacksCommand(t *testing.T) {
 		t.Error("a lock was written after a failed publish")
 	}
 	// An empty directory has nothing to lock.
-	empty := t.TempDir()
 	lock3 := filepath.Join(t.TempDir(), "seed.lock")
-	if _, err := runPinned(t, noEnv, pin, args(empty, lock3, yes)...); err == nil {
+	if _, err := runPinned(t, noEnv, pin, args(t.TempDir(), lock3, yes)...); err == nil {
 		t.Error("an empty pack directory was accepted")
 	}
 	if _, err := os.Stat(lock3); err == nil {

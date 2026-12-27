@@ -12,7 +12,7 @@ import (
 
 // packsPublishCmd publishes the tarballs of `image pack1` as signed zpkg
 // artifacts and writes the seed.lock that names them.
-func packsPublishCmd(pin string) *cobra.Command {
+func packsPublishCmd(getenv func(string) string, pin string) *cobra.Command {
 	var dir, to, platform, signKey, zpkb, source, lockOut string
 	c := &cobra.Command{
 		Use:   "publish-packs",
@@ -20,7 +20,8 @@ func packsPublishCmd(pin string) *cobra.Command {
 		Long: "Runs `zpkb publish --sign` on every <project>/v<version>.tar.gz under --dir, then\n" +
 			"writes --lock-out: the registry, the public key and the sha256 of every artifact.\n" +
 			"The signing key is read from the file --sign-key, never from the environment. The lock\n" +
-			"is written only when every publish succeeded.",
+			"is written only when every publish succeeded and the registry serves, for each\n" +
+			"artifact, the digest the lock names.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			run := func(p seed.PackFile, recipe string) error {
@@ -28,7 +29,10 @@ func packsPublishCmd(pin string) *cobra.Command {
 					"--version", p.Version, "--platform", platform, "--sign", signKey,
 					"--spec-recipe-from", recipe, p.Path)
 				x.Stdout, x.Stderr = cmd.OutOrStdout(), cmd.ErrOrStderr()
-				return x.Run()
+				if err := x.Run(); err != nil {
+					return err
+				}
+				return seed.CheckPublished(to, platform, p, seed.DefaultAuth(getenv)...)
 			}
 			// The lock names the pinned key: the artifacts must be signed with it.
 			b, err := os.ReadFile(signKey)
