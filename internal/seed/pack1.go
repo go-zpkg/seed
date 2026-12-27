@@ -288,12 +288,13 @@ func Pack1With(r io.Reader, rules []Pack1Rule, create PackCreator) (*Pack1Report
 					rep.Relocate = append(rep.Relocate, rules[owner].Project+":"+rel)
 				}
 				oh.Size = int64(len(body))
-				// A refused header is not sticky in archive/tar, so Write runs
-				// only after an accepted one; one check covers both errors.
+				// A refused header is not sticky in archive/tar: writing the body
+				// after one would report "write too long" and hide the reason.
 				err = s.tw.WriteHeader(&oh)
-				if err == nil {
-					_, err = s.tw.Write(body)
+				if err != nil {
+					return fail(fmt.Errorf("%q: %w", name, err))
 				}
+				_, err = s.tw.Write(body)
 				if err != nil {
 					return fail(fmt.Errorf("%q: %w", name, err))
 				}
