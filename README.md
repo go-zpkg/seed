@@ -7,7 +7,14 @@ The design is in [DESIGN.md](DESIGN.md); the tracking issue is go-zpkg/seed#1.
 
 ## Status
 
-Milestone M2: the `seed` workflow chains `pass1`, `pass2` and `pass3` as
+Milestones M1 to M5 are published: the live-bootstrap passes, the x86_64
+toolchain up to its fixed point (seed2 == seed3), and the aarch64 toolchain
+cross-built from that fixed point, with gcc then rebuilt natively on arm.
+aarch64 has no fixed point of its own yet. Next is M6,
+publishing seed1 as zpkg packages: the packages go-zpkg distributes today are
+not built from this seed yet.
+
+The `seed` workflow chains `pass1`, `pass2` and `pass3` as
 live-bootstrap's own `bwrap.yml` does. Each pass is its own job, starts from the
 previous pass's published image (pulled by digest, signature verified) and
 publishes its own signed image with provenance. The workflow is dispatched by
@@ -22,7 +29,7 @@ failure is now removed, see the `seed0-lb` tree below) is resumed with
 without repeating the 3 h 17 pass2; pass3 still pulls that image by digest and
 verifies its signature.
 
-## What is published (once the workflow has run)
+## What is published
 
 | Image | Content |
 | --- | --- |
@@ -32,9 +39,13 @@ verifies its signature.
 | `ghcr.io/go-zpkg/seed0:lb-<commit>-pass2` | `pass2` rootfs, from the pass1 image by digest (through guile) |
 | `ghcr.io/go-zpkg/seed0:lb-<commit>-pass3` | `pass3` rootfs, from the pass2 image by digest: gcc-15.2.0 and musl-1.2.5 (the final seed0) |
 | `ghcr.io/go-zpkg/seed1-sources:<tag>` | M3: glibc-2.41 and linux-6.12.x tarballs, the upstream `.sig` of every tarball seed1 builds from (including the mirror-held gcc, binutils, gmp, mpfr, mpc), the signers' keys and the pin list (`PINS`) |
+| `ghcr.io/go-zpkg/seed0:lb-<commit>-cross` | M3: pass3 plus a cross gcc 15.2.0 and a glibc 2.41 sysroot for x86_64 |
+| `ghcr.io/go-zpkg/seed0:lb-<commit>-stage2` | M3: the same, after the stage that makes the sysroot self-hosting |
+| `ghcr.io/go-zpkg/seed0:lb-<commit>-seed1` | M3: the x86_64 tree with gcc rebuilt natively, as the root of the image |
+| `ghcr.io/go-zpkg/seed0:lb-<commit>-seed2`, `-seed3` | M4: the same toolchain and userland, each rebuilt inside the image before it; both tags name one digest, the fixed point |
 | `ghcr.io/go-zpkg/seed0:lb-<commit>-cross-aarch64` | M5: x86_64 root with a cross-built aarch64 sysroot in `/seed1/sysroot` |
 | `ghcr.io/go-zpkg/seed0:lb-<commit>-stage2-aarch64` | M5: the same, after the stage that makes the sysroot self-hosting |
-| `ghcr.io/go-zpkg/seed0:lb-<commit>-seed1-aarch64` | M5: the aarch64 tree rebuilt natively on an arm runner, as the root of the image (`linux/arm64`) |
+| `ghcr.io/go-zpkg/seed0:lb-<commit>-seed1-aarch64` | M5: the aarch64 tree with gcc and the build tools rebuilt natively on an arm runner, as the root of the image (`linux/arm64`); glibc, binutils and the base userland are the cross-built ones |
 
 ### seed1-sources (M3)
 
@@ -203,7 +214,7 @@ and `seed1/stage2.sh` with `SEED_ARCH=aarch64` and publishes
 `ghcr.io/go-zpkg/seed0:lb-<commit>-cross-aarch64` and `-stage2-aarch64` (signed,
 with provenance). Nothing built for aarch64 runs in these two jobs.
 
-`native-aarch64` then rebuilds seed1 natively on an arm runner
+`native-aarch64` then runs the seed1 native stage on an arm runner
 (`seed1/native.sh` with `SEED_ARCH=aarch64`, the stage2 sysroot as `/`),
 compiles and runs a C and a C++ program in a container made of the result alone
 with no network, and publishes it as `-seed1-aarch64` (`linux/arm64`);
@@ -211,8 +222,9 @@ with no network, and publishes it as `-seed1-aarch64` (`linux/arm64`);
 `stage2-digest` input runs the same build and checks and publishes nothing:
 
 ```sh
-gh workflow run aarch64.yml --ref <branch> \
-  -f seed2-digest=sha256:<hex> -f stage2-digest=sha256:<hex>
+# ghrun: go-fleettools/fleettools
+ghrun go-zpkg/seed dispatch aarch64.yml --ref <branch> \
+  --input seed2-digest=sha256:<hex> --input stage2-digest=sha256:<hex>
 ```
 
 One such run took 22 minutes on a hosted 4-core arm runner and produced a 2.4 GB
@@ -330,7 +342,9 @@ RWThxRI20GKw0BWqZHXpqJ/Wo2nX8ntSLIrXIFwK/FKm9F/vSE6Bl+mU
 (`seed.TrustedPublicKey`). The signature artifact is cosign's simple-signing
 layout: the Ed25519 signature is in the `dev.cosignproject.cosign/signature`
 annotation of the `sha256-<digest>.sig` image, over the payload layer. The
-attestation (`.att`, `seed0` only) holds one DSSE envelope per layer, each
+attestation (`.att`, on every stage tagged in the `seed0` package; the
+`seed0-sources`, `seed0-lb` and `seed1-sources` images carry a signature only)
+holds one DSSE envelope per layer, each
 signed over `DSSEv1 <len(type)> <type> <len(body)> <body>`. Verify each layer on
 its own and ignore one that fails: publishing carries existing layers over
 without checking them, so only a verified signature makes a statement ours.
@@ -343,8 +357,9 @@ there is no Sigstore or GitHub-issued identity behind `builder.id` or the runner
 image; they are what the workflow reported, signed by the key above. Trust
 rests on that key and on the replay, not on a third-party builder.
 
-An image is tagged only after its signature and attestation are pushed (it is
-pushed by digest first), so a tag that resolves always has them.
+An image is tagged only after its signature, and for a `seed0` stage its
+attestation, are pushed (it is pushed by digest first), so a tag that resolves
+always has them.
 
 ## Signing, and what stops without the key
 
@@ -371,10 +386,11 @@ through `env:`, and the checkouts do not persist credentials.
 
 ## Package visibility
 
-ghcr.io has no REST endpoint to make a package public. A package created by a
-first push may start private; setting it public is a one-time action in the
-organisation's package settings. Anonymous pulls are **not** claimed to work
-until that has been checked after the first publish.
+`seed0`, `seed0-sources`, `seed0-lb` and `seed1-sources` are public: on
+2026-12-27 their tags, and the manifest of `-seed1-aarch64`, were read with no
+credential. ghcr.io has no REST endpoint to make a package public. A package
+created by a first push may start private; setting it public is a one-time action
+in the organisation's package settings, to check again for each new package.
 
 ## Corresponding source
 
