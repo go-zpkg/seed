@@ -75,7 +75,7 @@ toolchain_file() {
 	patch -p1 <<'EOF'
 --- a/src/magic.c
 +++ b/src/magic.c
-@@ -69,5 +69,34 @@
+@@ -69,5 +69,37 @@
  #endif
  #endif
 
@@ -83,6 +83,8 @@ toolchain_file() {
 +
 +/*
 + * The database beside this library (lib/../share/misc), else the compiled path.
++ * A relative library path would be read from the working directory, and a ':'
++ * separates two databases: neither is used.
 + */
 +static const char *
 +relocated_magic(void)
@@ -94,8 +96,9 @@ toolchain_file() {
 +	int n;
 +
 +	if (dladdr(compiled, &info) == 0 || info.dli_fname == NULL ||
-+	    (slash = strrchr(info.dli_fname, '/')) == NULL)
++	    info.dli_fname[0] != '/' || strchr(info.dli_fname, ':') != NULL)
 +		return compiled;
++	slash = strrchr(info.dli_fname, '/');
 +	n = snprintf(path, sizeof(path), "%.*s/../share/misc/magic.mgc",
 +	    (int)(slash - info.dli_fname), info.dli_fname);
 +	if (n < 0 || (size_t)n >= sizeof(path) || access(path, R_OK) == -1)
@@ -124,7 +127,7 @@ EOF
 # and run them there. The running root has the same tools in /usr, so each check
 # asks the tool WHERE its data is: finding a copy in /usr must not pass.
 relocated_check() {
-	local m=$BLD/moved got
+	local m=$BLD/moved got perl
 	rm -rf "$m"
 	mkdir -p "$m/bin" "$m/lib" "$m/share/misc"
 	cp -a "$DEST"/usr/bin/{perl,bison,file,makeinfo,texi2any} "$m/bin"
@@ -134,11 +137,21 @@ relocated_check() {
 	if [ -d "$DEST/usr/lib/texi2any" ]; then cp -a "$DEST/usr/lib/texi2any" "$m/lib"; fi
 	cd "$m"
 
-	got=$("$m/bin/perl" -MPOSIX -MData::Dumper -e 'print join "\n", grep { !m{^\Q$ARGV[0]\E/} } @INC, values %INC' "$m")
-	if [ -n "$got" ]; then
-		echo "relocated perl looks outside its own directory: $got" >&2
+	# perl finds itself through /proc/self/exe, if Configure saw that link. Without
+	# it, a perl started by its bare name has an @INC relative to the working
+	# directory: so it is also run that way, from another directory.
+	got=$("$m/bin/perl" -MConfig -e 'print $Config{d_procselfexe}')
+	if [ "$got" != define ]; then
+		echo "perl was built without /proc/self/exe" >&2
 		exit 1
 	fi
+	for perl in "$m/bin/perl" perl; do
+		got=$(cd / && PATH=$m/bin && "$perl" -MConfig -MPOSIX -MData::Dumper -e 'print join "\n", grep { !m{^\Q$ARGV[0]\E/} } @INC, values %INC, @Config{qw(privlibexp archlibexp)}' "$m")
+		if [ -n "$got" ]; then
+			echo "relocated $perl looks outside its own directory: $got" >&2
+			exit 1
+		fi
+	done
 
 	got=$(realpath "$("$m/bin/bison" --print-datadir)")
 	if [ "$got" != "$m/share/bison" ]; then
@@ -160,12 +173,27 @@ relocated_check() {
 	LD_LIBRARY_PATH=$m/lib "$m/bin/file" t.o | grep -F 'ELF 64-bit'
 
 	printf '\\input texinfo\n@settitle t\n@node Top\n@top t\nrelocated\n@bye\n' >t.texi
+	# makeinfo is a perl script that names /usr/bin/perl. The packages name it
+	# through env (DESIGN.md), so the copy does too, and is run by that line.
+	sed -i '1s|^#! */usr/bin/perl$|#!/usr/bin/env perl|' "$m/bin/texi2any"
+	head -n 1 "$m/bin/makeinfo" | grep -x '#!/usr/bin/env perl'
 	# makeinfo looks beside itself only when /usr has no Texinfo modules, so they
-	# are set aside for this one run.
+	# are set aside for this one run. The trap puts them back when it ends.
 	cp -a "$DEST"/usr/share/texi2any "$m/share"
-	mv /usr/share/texi2any /usr/share/texi2any.aside
-	got=$("$m/bin/perl" "$m/bin/makeinfo" --plaintext t.texi 2>&1) || got="exit $?: $got"
-	mv /usr/share/texi2any.aside /usr/share/texi2any
+	if [ -e /usr/share/texi2any.aside ]; then
+		echo "/usr/share/texi2any.aside is left from an interrupted run" >&2
+		exit 1
+	fi
+	got=$(
+		mv -T /usr/share/texi2any /usr/share/texi2any.aside &&
+			trap 'mv -T /usr/share/texi2any.aside /usr/share/texi2any' EXIT &&
+			PATH=$m/bin:$PATH &&
+			makeinfo --plaintext t.texi 2>&1
+	) || got="exit $?: $got"
+	if [ ! -d /usr/share/texi2any ]; then
+		echo "/usr/share/texi2any was not put back" >&2
+		exit 1
+	fi
 	if ! printf '%s\n' "$got" | grep -x relocated; then
 		echo "relocated makeinfo: $got" >&2
 		exit 1

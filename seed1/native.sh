@@ -3,10 +3,11 @@
 # could not cross-build: bzip2, xz, zlib, perl 5.42, Python 3.11.1, bison, gettext
 # and texinfo (LFS chapter 7.7 to 7.11, built with the native gcc 15.2.0 that stage2
 # installed). It also rebuilds file, so that it works outside /usr.
-# It runs as root inside bwrap with the stage2 SYSROOT as `/` (the image is published with that sysroot as its root, loader /lib64/ld-linux-x86-64.so.2),
-# no network. With SEED_ARCH=aarch64 the root is the sysroot inside the
-# stage2-aarch64 image (loader /lib/ld-linux-aarch64.so.1) and it runs on an
-# aarch64 machine. It reads only:
+# It runs as root inside bwrap with the stage2 SYSROOT as `/` (the image is
+# published with that sysroot as its root, loader /lib64/ld-linux-x86-64.so.2), no
+# network. With SEED_ARCH=aarch64 the root is the sysroot inside the stage2-aarch64
+# image (loader /lib/ld-linux-aarch64.so.1) and it runs on an aarch64 machine. It
+# reads only:
 #
 #   /in/mirror   the seed0-sources distfile mirror
 #
