@@ -102,6 +102,7 @@ func (errAfter) Read([]byte) (int, error) { return 0, errors.New("link down") }
 
 // A read error in the middle of a buffered lib/ file names that file.
 func TestPack1LibReadFailureNamesTheEntry(t *testing.T) {
+	defer answers(t)
 	data, per := libLayer(t, 3)
 	cut := per + 512 + 100
 	_, err := Pack1With(io.MultiReader(bytes.NewReader(data[:cut]), errAfter{}), libRule, toNowhere)

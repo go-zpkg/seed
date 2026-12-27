@@ -51,6 +51,7 @@ func serveArtifact(t *testing.T, repo, tag string, entries ...arched) {
 func digestOf(s string) string { return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(s))) }
 
 func TestCheckPublished(t *testing.T) {
+	defer answers(t)
 	srv := httptest.NewServer(registry.New())
 	t.Cleanup(srv.Close)
 	host := strings.TrimPrefix(srv.URL, "http://")
@@ -96,8 +97,9 @@ func TestCheckPublished(t *testing.T) {
 	if err := CheckPublished(reg, "darwin/x86-64", pack("plain")); err == nil || !strings.Contains(err.Error(), "neither") {
 		t.Errorf("unknown platform: err = %v", err)
 	}
-	if err := CheckPublished("oci://"+host+"/UPPER", x86, pack("plain")); err == nil {
-		t.Error("a malformed registry path was accepted")
+	// A malformed path is refused as such, before any registry is asked.
+	if err := CheckPublished("oci://"+host+"/UPPER", x86, pack("plain")); err == nil || strings.Contains(err.Error(), "list the tags") {
+		t.Errorf("malformed registry path: err = %v", err)
 	}
 }
 
@@ -123,6 +125,7 @@ func TestCheckPublishedRegistryFailures(t *testing.T) {
 	}
 	for what, c := range cases {
 		t.Run(what, func(t *testing.T) {
+			defer answers(t)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case r.URL.Path == "/v2/":
