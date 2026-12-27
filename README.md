@@ -10,8 +10,9 @@ The design is in [DESIGN.md](DESIGN.md); the tracking issue is go-zpkg/seed#1.
 Milestones M1 to M5 are published: the live-bootstrap passes, the x86_64
 toolchain up to its fixed point (seed2 == seed3), and the aarch64 toolchain
 cross-built from that fixed point, with gcc then rebuilt natively on arm.
-aarch64 has no fixed point of its own yet. Next is M6,
-publishing seed1 as zpkg packages: the packages go-zpkg distributes today are
+aarch64 has no fixed point of its own yet. The first part of M6 is published
+too: the x86_64 seed1 as 26 signed zpkg packages (see "Package visibility").
+What remains is building from them: the packages go-zpkg distributes today are
 not built from this seed yet.
 
 The `seed` workflow chains `pass1`, `pass2` and `pass3` as

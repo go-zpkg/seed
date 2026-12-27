@@ -502,7 +502,7 @@ the fixed point is, observed: a pass whose input and output are one image. It
 needs no digest, pass name or registry written in Go code, and it follows the chain when
 `LB_COMMIT` or a script changes. A digest committed in the repository was the
 other choice; it would have to be bumped by hand after each new fixed point.
-Checked on the images published on 2026-12-26: `sha256:5a975a68...` (the
+Checked on 2026-12-26 on the published images: `sha256:5a975a68...` (the
 first-revision fixed point) passes with the seed3 statement, the stage2 image
 `sha256:ac47eccd...` is refused. The r2 fixed point `sha256:297c93be...` passed
 the same check in run 52135380849. The check trusts what the signing key signed; it does not rebuild anything.
@@ -532,7 +532,7 @@ of the tag, `SEED1_REV` in the workflows: `-seed1-r2`, `-seed2-r2`, `-seed3-r2`,
 changes one of them bumps the revision in the same PR, in every workflow that
 names it (`TestWorkflowTagsCarryTheRevision` refuses a disagreement or a tag left
 without it). The tags with no revision are the first one and stay as they are;
-the digests marked SUPERSEDED above are theirs. The x86_64 `-cross` and
+their digests are among those marked SUPERSEDED above. The x86_64 `-cross` and
 `-stage2` images have had one revision only and carry none. Consequences: a rerun
 whose output is not bit-identical is refused; and the check and the tag write
 are two requests, so two concurrent publishers are not excluded by it (the
