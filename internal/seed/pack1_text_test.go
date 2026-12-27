@@ -76,6 +76,11 @@ func TestRelocateTextRefusals(t *testing.T) {
 		want    string
 	}{
 		"arguments":      {"bin/a", "#!/usr/bin/perl -w\n", 0, "with arguments"},
+		"env option":     {"bin/a", "#!/x/-Ssh\\_-c\\_id\n", 0, "env would not run"},
+		"env -i":         {"bin/a", "#!/x/-i\n", 0, "env would not run"},
+		"env variable":   {"bin/a", "#!/x/A=b\n", 0, "env would not run"},
+		"env root":       {"bin/a", "#!/\n", 0, "env would not run"},
+		"env dots":       {"bin/a", "#!/a/..\n", 0, "env would not run"},
 		"endless line":   {"bin/a", "#!/" + strings.Repeat("a", maxShebang), 0, "longer than 256"},
 		"huge .pc":       {"lib/pkgconfig/a.pc", strings.Repeat("a", maxPkgConfig+1), 0, "more than 65536"},
 		"cut .pc":        {"lib/pkgconfig/a.pc", "prefix", 7, "unexpected EOF"},

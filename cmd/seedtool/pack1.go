@@ -14,8 +14,8 @@ import (
 	"github.com/go-zpkg/seed/internal/seed"
 )
 
-// pack1Cmd splits a published seed1 image into prefix-relocatable per-project
-// tarballs. The image is read as a verified stream and never extracted.
+// pack1Cmd splits a published seed1 image into one tarball per project. The
+// image is read as a verified stream and never extracted.
 func pack1Cmd(getenv func(string) string, pin string) *cobra.Command {
 	var ref, expect, out, unclaimedOut string
 	c := &cobra.Command{

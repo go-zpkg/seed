@@ -31,6 +31,9 @@ func ociPlatform(platform string) (osn, arch string, err error) {
 //
 // zpkb tags an artifact <version>, or <version>-h<build identity>; a version
 // published from an earlier image keeps its own tag, so every one is looked at.
+// What it does not see: on a second run, an earlier tag that already holds the
+// digest answers for the tag just written. seed.lock stays true then, since it
+// names the digest and never the tag.
 func CheckPublished(registry, platform string, p PackFile, opts ...remote.Option) error {
 	osn, arch, err := ociPlatform(platform)
 	if err != nil {

@@ -14,8 +14,8 @@ import (
 )
 
 // Pack1 repackages the seed1 rootfs (one merged /usr tree, no per-package
-// record of what installed what) into prefix-relocatable <project>/v<version>
-// tarballs, the shape zpkb and zpkx install: every entry of a tarball lies under
+// record of what installed what) into one <project>/v<version> tarball per
+// project, the shape zpkb and zpkx install: every entry of a tarball lies under
 // <project>/v<version>/, which is where the installer looks for it.
 //
 // Ownership is a TABLE (Pack1Rules), and the table is closed: a path no rule
@@ -73,7 +73,7 @@ func (r Pack1Rule) claims(rel string) bool {
 type Pack1Report struct {
 	Files    map[string]int
 	Bytes    map[string]int64
-	Dropped  int      // image-layout entries that belong to no package (the / symlinks)
+	Dropped  int      // entries in no package: what a Drop rule owns, and the image layout (the / symlinks)
 	Relocate []string // files whose content or symlink target was rewritten, as project:path
 	// Unclaimed is every path no rule owns, set only when Pack1 returns
 	// ErrUnclaimed (the error names them by directory).

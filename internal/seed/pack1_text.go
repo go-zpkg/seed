@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"regexp"
 	"strings"
 )
 
@@ -114,5 +115,13 @@ func relocateShebang(head []byte, more bool) ([]byte, bool, error) {
 	if len(f) > 1 {
 		return nil, false, errors.New("an interpreter line with arguments: " + fmt.Sprintf("%q", line))
 	}
-	return append([]byte("#!/usr/bin/env "+path.Base(f[0])), head[len(line):]...), true, nil
+	program := path.Base(f[0])
+	if !programRE.MatchString(program) {
+		return nil, false, fmt.Errorf("an interpreter env would not run by its name: %q", line)
+	}
+	return append([]byte("#!/usr/bin/env "+program), head[len(line):]...), true, nil
 }
+
+// programRE is the name of a program env looks up in PATH. It leaves out what
+// env reads as something else: an option (-i), a variable (A=b), a path (/, ..).
+var programRE = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._+-]*$`)
