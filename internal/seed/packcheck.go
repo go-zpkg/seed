@@ -52,6 +52,12 @@ func CheckPublished(registry, platform string, p PackFile, opts ...remote.Option
 		if t != p.Version && !strings.HasPrefix(t, p.Version+"-h") {
 			continue
 		}
+		// <tag>--<os>-<arch> is one platform's manifest, not the index an
+		// installer resolves. ghcr.io lists it first and refuses to serve it
+		// to a request for an index.
+		if strings.Contains(t, "--") {
+			continue
+		}
 		dg, err := publishedLayer(repo.Tag(t), osn, arch, opts)
 		if err != nil {
 			return fmt.Errorf("%s:%s: %w", repo, t, err)

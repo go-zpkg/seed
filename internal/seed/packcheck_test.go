@@ -103,6 +103,74 @@ func TestCheckPublished(t *testing.T) {
 	}
 }
 
+// ghcrLike is a registry that, as ghcr.io does, lists tags in the order given
+// and answers MANIFEST_UNKNOWN when the request does not accept the media type
+// the tag holds. registry.New sorts the tags and ignores Accept.
+func ghcrLike(tags ...string) http.Handler {
+	inner := registry.New()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/tags/list") {
+			fmt.Fprintf(w, `{"name":"p","tags":["%s"]}`, strings.Join(tags, `","`))
+			return
+		}
+		if r.Method != http.MethodGet || !strings.Contains(r.URL.Path, "/manifests/") {
+			inner.ServeHTTP(w, r)
+			return
+		}
+		rec := httptest.NewRecorder()
+		inner.ServeHTTP(rec, r)
+		typ := rec.Header().Get("Content-Type")
+		if rec.Code == http.StatusOK && !strings.Contains(strings.Join(r.Header.Values("Accept"), ","), typ) {
+			w.WriteHeader(http.StatusNotFound)
+			fmt.Fprint(w, `{"errors":[{"code":"MANIFEST_UNKNOWN","message":"OCI manifest found, but Accept header does not support OCI manifests"}]}`)
+			return
+		}
+		w.Header().Set("Content-Type", typ)
+		w.WriteHeader(rec.Code)
+		_, _ = w.Write(rec.Body.Bytes())
+	})
+}
+
+// zpkb pushes the platform's own tag before the index, so it is listed first.
+// Run 52135377415 stopped on it after the first artifact was published.
+func TestCheckPublishedSkipsPlatformTags(t *testing.T) {
+	const index, platform = "1.0-habc", "1.0-habc--linux-x86-64"
+	start := func(tags ...string) string {
+		srv := httptest.NewServer(ghcrLike(tags...))
+		t.Cleanup(srv.Close)
+		return strings.TrimPrefix(srv.URL, "http://")
+	}
+	pushImage := func(host string) {
+		t.Helper()
+		img, err := mutate.AppendLayers(mutate.MediaType(empty.Image, types.OCIManifestSchema1), static.NewLayer([]byte("mine"), types.OCILayer))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ref, err := name.NewTag(host + "/o/p:" + platform)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := remote.Write(ref, img); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pack := PackFile{Project: "p", Version: "1.0", Digest: digestOf("mine")}
+
+	host := start(platform, index)
+	pushImage(host)
+	serveArtifact(t, host+"/o/p", index, arched{"amd64", "mine"})
+	if err := CheckPublished("oci://"+host+"/o", "linux/x86-64", pack); err != nil {
+		t.Errorf("platform tag listed before the index: %v", err)
+	}
+
+	// The platform tag alone is not enough: no installer resolves it.
+	host = start(platform)
+	pushImage(host)
+	if err := CheckPublished("oci://"+host+"/o", "linux/x86-64", pack); err == nil || !strings.Contains(err.Error(), "serves no 1.0 linux/x86-64") {
+		t.Errorf("platform tag without an index: err = %v", err)
+	}
+}
+
 // A registry that answers badly is an error, never an artifact found.
 func TestCheckPublishedRegistryFailures(t *testing.T) {
 	img := func() string {
