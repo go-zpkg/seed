@@ -382,9 +382,9 @@ ones this publisher writes (`command`, `cores`, `liveBootstrapCommit`, `pass`).
 The statement is decoded twice, by `encoding/json`, which matches a key whatever
 its case, and by `encoding/json/v2`, which matches case exactly. It is refused
 when it has a duplicate key, when either decoder cannot decode it, or when the
-two end with different values for the fields the check reads. Nothing else about
-a case-variant key is checked: `"ExternalParameters":{"evil":1}` beside the
-exact `externalParameters` passes and `evil` is not reported, although a reader
+two end with different values for the fields the check reads. Outside the exact
+`externalParameters`, nothing else about a case-variant key is checked:
+`"ExternalParameters":{"evil":1}` beside the exact `externalParameters` passes and `evil` is not reported, although a reader
 that ignores case could see it. Writing one takes the signing key. The commit of
 the build scripts
 (the `workflow-scripts` dependency) is recorded and not checked. That is what

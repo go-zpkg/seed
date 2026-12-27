@@ -283,7 +283,8 @@ jobs:
           --no-replace
           --digest-out "$GITHUB_OUTPUT"
 
-  # The two replays, as seed1.yml's repro jobs: each rebuilds one aarch64 image
+  # The replays (the third, repro-native-aarch64, follows native-aarch64), as
+  # seed1.yml's repro jobs: each rebuilds one aarch64 image
   # from the inputs the publishing job pulled, by digest, and fails when the
   # published layer differs. They hold no signing key and cannot write a package.
   repro-cross-aarch64:
