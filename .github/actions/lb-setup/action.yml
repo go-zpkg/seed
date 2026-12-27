@@ -37,7 +37,10 @@ runs:
       run: go build -o "$RUNNER_TEMP/seedtool" ./cmd/seedtool
     - name: install bubblewrap
       shell: bash
-      run: sudo apt-get install -y bubblewrap
+      # Pinned: this step also runs in the jobs that hold the signing key. apt
+      # checks the archive signature; the version fixes which package that is.
+      # When Ubuntu supersedes it the step fails, and the pin is bumped by hand.
+      run: sudo apt-get install -y --no-install-recommends bubblewrap=0.9.0-1ubuntu0.3
     - name: pull the published live-bootstrap tree, if there is one
       # The tree of this LB_COMMIT, .git and every submodule included, is
       # published once, signed, and never re-fetched: when the tag exists it is

@@ -28,6 +28,10 @@ var ErrTagAbsent = errors.New("tag absent from the registry")
 // already there: a published mirror tag is immutable.
 var ErrTagExists = errors.New("tag already exists: refusing to overwrite an immutable tag")
 
+// ErrTagDiffers is returned by Publish when NoReplace is set and the tag
+// already names another digest.
+var ErrTagDiffers = errors.New("tag already names another digest: refusing to replace it")
+
 // Bounds on what a pulled mirror may hold; variables only so a test can lower them.
 var (
 	maxPullEntry int64 = 2 << 30

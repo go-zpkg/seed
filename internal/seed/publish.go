@@ -38,6 +38,8 @@ const (
 	DSSEMediaType = "application/vnd.dsse.envelope.v1+json"
 	// InTotoPayloadType is the DSSE payloadType of an in-toto statement.
 	InTotoPayloadType = "application/vnd.in-toto+json"
+	// InTotoStatementType is the _type of an in-toto v1 statement.
+	InTotoStatementType = "https://in-toto.io/Statement/v1"
 	// SLSAPredicateType is the predicateType of a SLSA provenance v1 statement.
 	SLSAPredicateType = "https://slsa.dev/provenance/v1"
 	// SourceAnnotation links a package to its repository on ghcr.io.
@@ -202,7 +204,31 @@ type Target struct {
 	// NoOverwrite refuses, before anything is pushed, when Ref already exists
 	// (ErrTagExists); a registry that cannot say refuses too.
 	NoOverwrite bool
-	Remote      []remote.Option
+	// NoReplace refuses, before anything is pushed, when Ref already names
+	// another digest (ErrTagDiffers); a registry that cannot say refuses too.
+	// The same digest goes through, so a rerun of a reproducible build passes.
+	NoReplace bool
+	// Platform, when set, is written in the image config as "linux/<arch>".
+	// It describes the content; it does not make the image runnable, since the
+	// layer keeps PayloadMediaType. Empty leaves the config without one, which
+	// keeps the digest of the images published so far.
+	Platform string
+	Remote   []remote.Option
+}
+
+// ErrPlatform refuses a Platform that no seed is built for.
+var ErrPlatform = errors.New("platform must be empty, linux/amd64 or linux/arm64")
+
+// withPlatform records platform in the image config.
+func withPlatform(img v1.Image, platform string) v1.Image {
+	if platform == "" {
+		return img
+	}
+	// The config of an image built in memory from empty.Image cannot fail to
+	// read or to replace.
+	cf := impossible(img.ConfigFile()).DeepCopy()
+	cf.OS, cf.Architecture, _ = strings.Cut(platform, "/")
+	return impossible(mutate.ConfigFile(img, cf))
 }
 
 // DefaultAuth reads OCI_USERNAME / OCI_PASSWORD (set only on the publishing
@@ -239,6 +265,11 @@ func Publish(t Target, payloadFile string, predicate map[string]any, keyText str
 	if !ok {
 		return Published{}, fmt.Errorf("reference %q must carry a tag", t.Ref)
 	}
+	switch t.Platform {
+	case "", "linux/amd64", "linux/arm64":
+	default:
+		return Published{}, fmt.Errorf("%q: %w", t.Platform, ErrPlatform)
+	}
 	if t.NoOverwrite {
 		if _, exists, err := resolveTag(tag, t.Remote); err != nil {
 			return Published{}, err
@@ -252,13 +283,22 @@ func Publish(t Target, payloadFile string, predicate map[string]any, keyText str
 	}
 	// tarball.LayerFromFile measured the layer eagerly, so appending it cannot fail.
 	img := impossible(mutate.AppendLayers(mutate.MediaType(empty.Image, types.OCIManifestSchema1), layer))
-	img = mutate.ConfigMediaType(img, "application/vnd.oci.image.config.v1+json")
+	img = mutate.ConfigMediaType(withPlatform(img, t.Platform), "application/vnd.oci.image.config.v1+json")
 	if t.Source != "" {
 		img = mutate.Annotations(img, map[string]string{SourceAnnotation: t.Source}).(v1.Image)
 	}
 	dg := impossible(img.Digest()) // the layer was measured above
 	repo := ref.Context()
 	out := Published{Digest: dg.String()}
+	if t.NoReplace {
+		have, exists, err := resolveTag(tag, t.Remote)
+		if err != nil {
+			return Published{}, err
+		}
+		if exists && have != dg {
+			return Published{}, fmt.Errorf("%s: %w: it is %s, this build is %s", t.Ref, ErrTagDiffers, have, dg)
+		}
+	}
 
 	// Everything is built before the first request, so a predicate that cannot
 	// be serialised refuses with nothing pushed.
@@ -324,7 +364,7 @@ func Envelope(kp *sign.Keypair, repo string, dg v1.Hash, predicate map[string]an
 		return nil, fmt.Errorf("digest algorithm %q: only sha256 is supported", dg.Algorithm)
 	}
 	st := map[string]any{
-		"_type":         "https://in-toto.io/Statement/v1",
+		"_type":         InTotoStatementType,
 		"subject":       []map[string]any{{"name": repo, "digest": map[string]string{"sha256": dg.Hex}}},
 		"predicateType": SLSAPredicateType,
 		"predicate":     predicate,

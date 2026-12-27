@@ -9,6 +9,8 @@ live-bootstrap is pinned at `390b0f2633f1fbcf0da8120fae580df6ab81e178`
 1. This repository, `go-zpkg/seed`, is the public root of the process.
 2. aarch64 is cross-built from the x86 seed, then rebuilt natively on an arm
    runner. A native hex0-aarch64 chain is an optional cross-check (M7).
+   (As delivered in M5: gcc and the build tools are rebuilt natively; glibc,
+   binutils and the base userland stay cross-built.)
 3. GitHub-hosted runners only, so anyone can replay. No GARM, no LAN zot as an
    origin.
 4. The i686 musl stage stays internal in `ghcr.io/go-zpkg/seed0`. packages
@@ -69,8 +71,10 @@ the split; the checkpoint goes to ghcr (one layer per pass, by digest). Tags:
 the digest the previous job published, verifies its signature, and records it
 as the `base-image` dependency of its provenance. The final seed0 is the
 `-pass3` tag.
-Not yet measured: free disk on hosted runners, `ubuntu-24.04-arm` for public
-repositories. M1 measures both.
+Measured 2026-12-26 (CI job `arm64-runner`, run 51935752785):
+`ubuntu-24.04-arm` takes jobs for this public repository (the job started within
+seconds), with 4 cores and 106 GB free of 145 GB on `/`, which also holds
+`$RUNNER_TEMP`.
 
 ## Milestones (one PR each)
 
@@ -78,9 +82,10 @@ repositories. M1 measures both.
 2. M2: pass2 and pass3 to gcc-15.2; a second clean run, digests compared.
 3. M3: linux-headers, glibc 2.41, cross binutils/gcc to x86_64-gnu -> seed1.
 4. M4: native x86_64 rebuild of seed1 (fixpoint compare).
-5. M5: aarch64 cross from seed1 x86_64, then native rebuild on arm.
-6. M6: packages reads seed1; go-pkgx staging removed; a gate refuses any
-   go-pkgx reference.
+5. M5: aarch64 cross from the x86_64 fixed point, then gcc and the build tools
+   rebuilt natively on arm.
+6. M6: seed1 published as zpkg packages, which packages reads; go-pkgx staging
+   removed; a gate refuses any go-pkgx reference.
 7. M7 (optional): native stage0-posix aarch64 to M2-Planet.
 
 ### M3 plan (owner decisions, 2026-12-22)
@@ -291,6 +296,170 @@ Superseded first measure (offload VM, 32 cores, JOBS=24):
   first seed2 run). Build tree about 2.2 GB, each image tar about 2.3 GB. A
   4-core runner is expected to be 2 to 3 times slower; the jobs have a 300 min
   timeout.
+
+### M5: aarch64 (PR 1, the cross toolchain)
+
+`.github/workflows/aarch64.yml` (manual, `seed2-digest` input) cross-builds an
+`aarch64-seed-linux-gnu` toolchain and userland from the x86_64 side. It runs
+the two seed1 jobs that make a self-hosting sysroot, `cross.sh` then
+`stage2.sh`, with `SEED_ARCH=aarch64`, and publishes
+`seed0:lb-<commit>-cross-aarch64` and `-stage2-aarch64` (signed, with
+provenance). Both images are an x86_64 root carrying an aarch64 sysroot in
+`/seed1/sysroot`, and their configs name no platform.
+
+The base image is the M4 fixed point (seed2 == seed3,
+`sha256:5a975a68edbe8e597dfbb77ff043b357bc6d45ccb91b2fcad3832c6bb3b8bbf3`),
+not seed1: it is the one image that reproduces itself from its own compilers.
+
+What `SEED_ARCH` changes:
+
+- the kernel headers are built with `ARCH=arm64`;
+- the 64-bit multilib line set to `lib` is `mabi.lp64=` in
+  `gcc/config/aarch64/t-aarch64-linux` (x86_64: `m64=` in
+  `i386/t-linux64`), and each script asserts that the edit took;
+- the loader is `/lib/ld-linux-aarch64.so.1` and the sysroot has no `lib64`.
+
+The scripts run nothing built for the target. They check that every ELF file of
+the final sysroot is AArch64, that `bash`, `gcc`, `g++`, `ld`, `make` and a
+freshly linked program ask for the loader above, and that the cross `g++` links
+that C++ program against the new libstdc++. That a native compiler in the sysroot actually runs is checked by the
+next step, the rebuild on an arm runner. (A one-off run of the sysroot under
+qemu user emulation, on an x86_64 build machine, compiled and ran a C++
+program with its own `g++`; it is not part of the workflow.)
+
+#### The native rebuild on an arm runner (PR 2)
+
+`native-aarch64` runs on `ubuntu-24.04-arm`. It pulls the stage2 image by
+digest and runs `seed1/native.sh`, the script of the x86_64 seed1, with
+`SEED_ARCH=aarch64`, in bwrap with `/seed1/sysroot` as `/`, no network: gcc
+pass 3 built natively by the recipe `toolchain.sh` (the multilib edit is the
+aarch64 one; `seed2.sh` sets no `SEED_ARCH` and runs the x86_64 command), then
+perl, Python, bison, gettext and texinfo. The tree is published as
+`seed0:lb-<commit>-seed1-aarch64`, as the root of the image, signed, with
+provenance and `--no-replace`. `repro-native-aarch64` rebuilds it without the
+signing key and compares.
+
+**Platform.** `seedtool publish` writes no platform in the image config unless
+`--platform` is given (`linux/amd64` or `linux/arm64`), so the digests of the
+images already published do not move. The new image is published as
+`linux/arm64`, which says what its root is. It does not make the published
+reference runnable: the layer has the seed's own media type
+(`application/vnd.go-zpkg.seed.layer.v1.tar`), and in containerd v2.4.4
+`images.IsLayerType` (`core/images/mediatypes.go`) rejects that type first: the
+unpacker does not take the blob for a layer unless one of its configured
+platforms lists the type in `LayerTypes` (`core/unpack/unpacker.go`), and
+`Image.Unpack`, which asks `IsLayerType` alone, fails with "mismatched image
+rootfs and manifest layers" (`client/image.go`). Past that,
+`images.DiffCompression` refuses a type it does
+not know, so `diff.GetProcessor` (`core/diff/stream.go`) finds no processor
+unless one is configured (all read in the source, not run). What was run is
+`docker import` of a tar of the tree (below), not a pull of the image.
+
+**Alone.** Before anything is published, the tree is imported as a container
+image of its own (`docker import`, nothing under it) and run with
+`--network none`: `seed1/scratch.sh` compiles and runs a C program and a C++
+program (a thread, an exception) there, and asserts that the loader they ask for
+is `/lib/ld-linux-aarch64.so.1` and that there is no `lib64`.
+
+**From a branch.** `measure-native-aarch64` runs the same steps
+(`.github/actions/native-aarch64-build`) on a branch when the `stage2-digest`
+input is given. It has no environment, no signing key and no package write.
+
+Measured once on a hosted `ubuntu-24.04-arm` runner (4 cores), branch run
+52009284403, from stage2 `sha256:193cb03b4e5b5c2dd52bc61347c12fc6c93c68045d43797ecc4d4d07d7d6e3c3`:
+
+| | |
+| --- | --- |
+| job, start to end | 22 min 06 s |
+| `native.sh` (its own count) | 1201 s |
+| result tree (`du -sh`) | 2.4 GB |
+| disk free after the build | 105 GB of 145 GB |
+| `elf check` | 695 ELF files, 3674 archive members, all aarch64 |
+| `scratch.sh`, no network | ok |
+
+This run published nothing. The published image and its replay are under
+"Replays" below.
+
+#### Checks around the three images (go-zpkg/seed#31)
+
+**Replays.** `repro-cross-aarch64` and `repro-stage2-aarch64`, like the replay
+jobs of `seed1.yml`, and `repro-native-aarch64` rebuild each image from the
+inputs the publishing job used and fail when `verify-repro` finds another layer.
+They hold no signing key, have no environment and can only read packages. Each
+of the three printed `verdict: IDENTICAL (every entry and the layer diffID
+agree)` on 2026-12-26, on branch `main`:
+
+| image | image digest, layer (sha256) | entries | replayed in run (`main` commit) |
+| --- | --- | --- | --- |
+| `-cross-aarch64` | `02bcf144c7d774890190ef6e5f558962e05696b25bf2b7ead35db83993e20c0c`, layer `ab6363ceecba427f6a70d165b85a9254eeac4fa6cf5a251afd467b5822c8d251` | 20358 | 52003179635 (`e1699a6`) and 52013626586 (`749c9cd`) |
+| `-stage2-aarch64` | `193cb03b4e5b5c2dd52bc61347c12fc6c93c68045d43797ecc4d4d07d7d6e3c3`, layer `d889802bda78942e99f057c330b2494f4d856736751e1aee4415d1495557a1b7` | 23272 | 52003179635 (`e1699a6`) and 52013626586 (`749c9cd`) |
+| `-seed1-aarch64` | `1a6b6e7c3b5d598459984150a8d620ba3e73d542c02d6464796f0c0c6570fc73`, layer `634dbe96358c0e6ef55e33997fc7a630e17f8f2faf6dd05e4947e0bfbe5a6b4f` | 16744 | 52013626586 (`749c9cd`) |
+
+The limits of this result: each replay ran on the same kind of hosted runner as
+its build, the runner image is not fixed, and the x86_64 base of the cross build
+is trusted from M4, not rebuilt by these jobs.
+
+**The base is the fixed point.** `image pull --require-fixed-point <pass>` reads
+the signed attestations of the given digest and requires one that says the image
+was built from that same digest (its one `base-image` entry equals the subject),
+by the pass the caller names (`seed3` in the workflow), at the live-bootstrap
+commit the pulled tag names. The statement must also be an in-toto v1
+statement (`_type`), claim this publisher's build type, a `builder.id` that is a
+workflow of `go-zpkg/seed` on `refs/heads/main` (any plain `<name>.yml`, so a
+second architecture's fixed point passes), and no `externalParameters` but the
+ones this publisher writes (`command`, `cores`, `liveBootstrapCommit`, `pass`).
+The statement is decoded twice, by `encoding/json`, which matches a key whatever
+its case, and by `encoding/json/v2`, which matches case exactly. It is refused
+when it has a duplicate key, when either decoder cannot decode it, or when the
+two end with different values for the fields the check reads. Outside the exact
+`externalParameters`, nothing else about a case-variant key is checked:
+`"ExternalParameters":{"evil":1}` beside the exact `externalParameters` passes and `evil` is not reported, although a reader
+that ignores case could see it. Writing one takes the signing key. The commit of
+the build scripts
+(the `workflow-scripts` dependency) is recorded and not checked. That is what
+the fixed point is, observed: a pass whose input and output are one image. It
+needs no digest, pass name or registry written in Go code, and it follows the chain when
+`LB_COMMIT` or a script changes. A digest committed in the repository was the
+other choice; it would have to be bumped by hand after each new fixed point.
+Checked on the published images on 2026-12-26: `sha256:5a975a68...` passes
+(the seed3 statement), the stage2 image `sha256:ac47eccd...` is refused. The
+check trusts what the signing key signed; it does not rebuild anything.
+`cosign verify-attestation` verifies the DSSE signature and predicate type and
+can apply a CUE or Rego policy (docs.sigstore.dev, "Verifying attestations");
+its documentation does not describe comparing the subject with a dependency,
+so the rule is in `seedtool`.
+
+**The sysroot's ELF files.** `seed1/stage2.sh` sweeps them with `readelf`
+inside the sandbox, where there is no Go. `seedtool elf check`, run by the
+workflow before the provenance step, adds the strict half: a file that starts
+as ELF and cannot be parsed is an error, so are an ELF object that is not 64-bit
+little-endian or not for the machine, and a damaged, thin or nested `ar` archive
+or one with BSD long names; at least `--min-files` ELF files must be present.
+It recognises content by its magic: an object in another format, or inside a
+compressed or other container, is not looked at. The published x86_64 stage2 image has 550 in `seed1/sysroot` (253 of
+them gconv modules) and 20 `ar` archives; the minimum is 500, to leave room for
+what differs by architecture. Archive members do not count toward it.
+
+**Tags.** Every `publish` of a rootfs, x86_64 and aarch64, has `--no-replace`:
+a tag naming the same digest passes, a tag naming another digest refuses, and
+so does a registry that cannot say. The mirror and seed1-sources keep
+`--no-overwrite`, which refuses any existing tag. Consequences: a change that
+changes an image needs its tag deleted by hand (or a new `LB_COMMIT`); a rerun
+whose output is not bit-identical is refused; and the check and the tag write
+are two requests, so two concurrent publishers are not excluded by it (the
+workflows' concurrency groups are what keep them apart). The digest compared is
+the manifest's, which covers the compressed layer: it may change with the Go or
+ggcr compressor for the same tree, and `--no-replace` then refuses.
+
+**bubblewrap** is installed at a pinned version
+(`0.9.0-1ubuntu0.3`, noble-updates) by `.github/actions/lb-setup`, so in every
+job that uses it, those holding the signing key included. Each fails when the
+archive drops that version; the pin must be bumped, by a reviewed change, when
+Ubuntu supersedes it. The package's dependencies are not pinned.
+
+A replay shows that the same source, environment and instructions give the
+same bits (reproducible-builds.org, "Definition"); here the runner image is not
+fixed, and the replay runs on the same kind of runner as the build.
 
 ## Not verified by the design review
 

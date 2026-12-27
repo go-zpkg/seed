@@ -1,0 +1,540 @@
+name: aarch64
+
+# The aarch64 cross toolchain (DESIGN.md, M5): the two seed1.yml jobs that make a
+# self-hosting sysroot, `cross` and `stage2`, run with SEED_ARCH=aarch64 inside
+# the x86_64 fixed point (seed2 == seed3, seed2.yml) instead of inside seed0.
+#
+#   cross-aarch64   ghcr.io/go-zpkg/seed0:lb-<commit>-cross-aarch64
+#                   the seed2 rootfs plus /seed1: Linux 6.12 arm64 UAPI headers, a
+#                   cross binutils 2.41 and gcc 15.2.0 pass 1 (/seed1/tools), and
+#                   the aarch64 glibc 2.41 sysroot (/seed1/sysroot).
+#   stage2-aarch64  ghcr.io/go-zpkg/seed0:lb-<commit>-stage2-aarch64
+#                   that image plus libstdc++, the base userland and the native
+#                   aarch64 binutils and gcc 15.2.0 pass 2 in /seed1/sysroot.
+#
+# Both images hold an x86_64 root that carries an aarch64 sysroot, and their
+# configs name no platform. Nothing built for aarch64 runs in these two jobs;
+# the scripts check the ELF headers.
+#
+#   native-aarch64  ghcr.io/go-zpkg/seed0:lb-<commit>-seed1-aarch64
+#                   on an arm runner, the native rebuild (seed1/native.sh) with
+#                   the stage2 sysroot as /, checked alone in a container made
+#                   of the result. The image is linux/arm64 and its root is the
+#                   seed1 tree.
+#
+#   repro-cross-aarch64, repro-stage2-aarch64, repro-native-aarch64
+#                   rebuild each image from the same inputs and fail when its
+#                   digest differs. No signing key.
+#
+#   measure-native-aarch64
+#                   on a branch only, when stage2-digest is given: the native
+#                   rebuild and its checks, with no key and nothing published.
+#
+# The base must be the fixed point: --require-fixed-point seed3 reads the base's
+# signed attestations and requires one saying that seed3, at this LB_COMMIT,
+# built it from itself. A tag already naming another digest is not replaced
+# (--no-replace).
+#
+# Manual only: a publish is a decision, not a side effect of a push.
+# No build job reaches the network: they pull the base image, seed0-sources and
+# seed1-sources by digest or from the signed artifacts.
+
+on:
+  workflow_dispatch:
+    inputs:
+      seed2-digest:
+        description: "the manifest digest (sha256:...) of the published seed2 image to cross-build inside (the fixed point; the seed2 job of seed2.yml printed it)"
+        required: true
+        type: string
+      stage2-digest:
+        description: "branches only: the manifest digest of a published stage2-aarch64 image to rebuild natively, publishing nothing"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aarch64-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  LB_COMMIT: 390b0f2633f1fbcf0da8120fae580df6ab81e178
+  # The seed1-sources tag seed1.yml builds from (bumped with seed1/sources.txt).
+  SEED1_SOURCES_TAG: s3
+
+jobs:
+  cross-aarch64:
+    runs-on: ubuntu-24.04
+    # About 21 min on a GitHub runner (run 51975095080). The limit is that of
+    # the x86_64 cross job, the same steps, which took 27 and 45 min on 4 cores.
+    timeout-minutes: 90
+    environment: seed-publish
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+      id-token: none
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/lb-setup
+        with:
+          lb-commit: ${{ env.LB_COMMIT }}
+          signing-key: ${{ secrets.ZPKG_SIGNING_KEY }}
+          oci-password: ${{ secrets.GITHUB_TOKEN }}
+      - name: pull the seed2 image, by the digest given
+        env:
+          SEED2_DIGEST: ${{ inputs.seed2-digest }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          test -n "$SEED2_DIGEST" &&
+          "$RUNNER_TEMP/seedtool" image pull
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed2
+          --expect-digest "$SEED2_DIGEST"
+          --require-fixed-point seed3
+          --dir "$RUNNER_TEMP/root"
+          --ref-out "$RUNNER_TEMP/base.ref"
+      - name: pull the published distfile mirror (never upstream)
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" mirror pull --require
+          --ref ghcr.io/go-zpkg/seed0-sources:lb-${{ env.LB_COMMIT }}
+          --lb-dir live-bootstrap --mirror-dir "$RUNNER_TEMP/mirror"
+          --ref-out "$RUNNER_TEMP/mirror.ref"
+      - name: "pull the verified seed1-sources (it must exist, no fetch here)"
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" sources1 pull
+          --ref ghcr.io/go-zpkg/seed1-sources:${{ env.SEED1_SOURCES_TAG }}
+          --dir "$RUNNER_TEMP/sources1" --mirror-dir "$RUNNER_TEMP/mirror"
+          --ref-out "$RUNNER_TEMP/sources1.ref"
+      - name: mount points in the image root
+        run: >
+          mkdir -p "$RUNNER_TEMP/root/in/mirror" "$RUNNER_TEMP/root/in/s1src" "$RUNNER_TEMP/root/seed1"
+          && touch "$RUNNER_TEMP/root/in/cross.sh"
+      - name: aarch64 cross toolchain and glibc, offline, under bwrap
+        run: >
+          bwrap --bind "$RUNNER_TEMP/root" /
+          --ro-bind "$RUNNER_TEMP/mirror" /in/mirror
+          --ro-bind "$RUNNER_TEMP/sources1" /in/s1src
+          --ro-bind seed1/cross.sh /in/cross.sh
+          --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0
+          --clearenv --setenv HOME /root --setenv SEED_ARCH aarch64 --setenv JOBS "$(nproc)"
+          /usr/bin/bash /in/cross.sh
+      - name: disk used by the build (measurement, printed in the log)
+        run: >
+          df -h "$RUNNER_TEMP" && du -sh "$RUNNER_TEMP/root" "$RUNNER_TEMP/root/seed1"
+      - name: leave results only, and record what the build read
+        run: >
+          rm -rf "$RUNNER_TEMP/root/in" &&
+          cp "$RUNNER_TEMP/sources1.ref" "$RUNNER_TEMP/root/seed1/sources.ref"
+      - name: write the provenance predicate
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: >
+          "$RUNNER_TEMP/seedtool" provenance
+          --lb-dir live-bootstrap --lb-commit ${{ env.LB_COMMIT }}
+          --submodule-status "$RUNNER_TEMP/submodules.txt"
+          --mirror-dir "$RUNNER_TEMP/mirror"
+          --mirror-ref-file "$RUNNER_TEMP/mirror.ref"
+          --base-ref-file "$RUNNER_TEMP/base.ref"
+          --pass cross-aarch64 --cores "$(nproc)"
+          --command "bwrap --bind <seed2 rootfs> / --ro-bind <mirror> /in/mirror --ro-bind <seed1-sources> /in/s1src --ro-bind seed1/cross.sh /in/cross.sh --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0 --clearenv --setenv HOME /root --setenv SEED_ARCH aarch64 --setenv JOBS $(nproc) /usr/bin/bash /in/cross.sh"
+          --sources1-ref-file "$RUNNER_TEMP/sources1.ref"
+          --workflow-commit "${{ github.sha }}"
+          --run-url "$RUN_URL"
+          --workflow-ref "$WORKFLOW_REF"
+          --runner-image "ubuntu-24.04 ${ImageVersion}"
+          --out "$RUNNER_TEMP/predicate.json"
+      - name: publish the aarch64 cross image
+        id: publish
+        env:
+          SIGNING_KEY: ${{ secrets.ZPKG_SIGNING_KEY }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" publish
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-cross-aarch64
+          --dir "$RUNNER_TEMP/root"
+          --predicate "$RUNNER_TEMP/predicate.json"
+          --no-replace
+          --digest-out "$GITHUB_OUTPUT"
+
+  stage2-aarch64:
+    needs: cross-aarch64
+    runs-on: ubuntu-24.04
+    # About 40 min on a GitHub runner (run 51975095080); the limit of the x86_64
+    # stage2 job.
+    timeout-minutes: 120
+    environment: seed-publish
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+      id-token: none
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/lb-setup
+        with:
+          lb-commit: ${{ env.LB_COMMIT }}
+          signing-key: ${{ secrets.ZPKG_SIGNING_KEY }}
+          oci-password: ${{ secrets.GITHUB_TOKEN }}
+      - name: pull the aarch64 cross image, by the digest the cross job published
+        env:
+          CROSS_DIGEST: ${{ needs.cross-aarch64.outputs.digest }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          test -n "$CROSS_DIGEST" &&
+          "$RUNNER_TEMP/seedtool" image pull
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-cross-aarch64
+          --expect-digest "$CROSS_DIGEST"
+          --dir "$RUNNER_TEMP/root"
+          --ref-out "$RUNNER_TEMP/base.ref"
+      - name: pull the published distfile mirror (never upstream)
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" mirror pull --require
+          --ref ghcr.io/go-zpkg/seed0-sources:lb-${{ env.LB_COMMIT }}
+          --lb-dir live-bootstrap --mirror-dir "$RUNNER_TEMP/mirror"
+          --ref-out "$RUNNER_TEMP/mirror.ref"
+      - name: "pull the verified seed1-sources (it must exist, no fetch here)"
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" sources1 pull
+          --ref ghcr.io/go-zpkg/seed1-sources:${{ env.SEED1_SOURCES_TAG }}
+          --dir "$RUNNER_TEMP/sources1" --mirror-dir "$RUNNER_TEMP/mirror"
+          --ref-out "$RUNNER_TEMP/sources1.ref"
+      - name: mount points in the image root
+        run: >
+          mkdir -p "$RUNNER_TEMP/root/in/mirror" "$RUNNER_TEMP/root/in/s1src"
+          && touch "$RUNNER_TEMP/root/in/stage2.sh"
+      - name: libstdc++, base userland, binutils and gcc pass 2 for aarch64, offline, under bwrap
+        run: >
+          bwrap --bind "$RUNNER_TEMP/root" /
+          --ro-bind "$RUNNER_TEMP/mirror" /in/mirror
+          --ro-bind "$RUNNER_TEMP/sources1" /in/s1src
+          --ro-bind seed1/stage2.sh /in/stage2.sh
+          --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0
+          --clearenv --setenv HOME /root --setenv SEED_ARCH aarch64 --setenv JOBS "$(nproc)"
+          /usr/bin/bash /in/stage2.sh
+      - name: disk used by the build (measurement, printed in the log)
+        run: >
+          df -h "$RUNNER_TEMP" && du -sh "$RUNNER_TEMP/root" "$RUNNER_TEMP/root/seed1"
+      - name: leave results only, and record what the build read
+        run: >
+          rm -rf "$RUNNER_TEMP/root/in" &&
+          cp "$RUNNER_TEMP/sources1.ref" "$RUNNER_TEMP/root/seed1/sources.ref"
+      # 550 ELF files in the sysroot of the published x86_64 stage2 image
+      # (sha256:ac47eccd..., same script and package list; counted 2026-12-26,
+      # ar members not included). 500 leaves room for what differs by arch.
+      - name: every ELF file of the sysroot is readable and aarch64
+        run: >
+          "$RUNNER_TEMP/seedtool" elf check
+          --dir "$RUNNER_TEMP/root/seed1/sysroot" --machine aarch64 --min-files 500
+      - name: write the provenance predicate
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: >
+          "$RUNNER_TEMP/seedtool" provenance
+          --lb-dir live-bootstrap --lb-commit ${{ env.LB_COMMIT }}
+          --submodule-status "$RUNNER_TEMP/submodules.txt"
+          --mirror-dir "$RUNNER_TEMP/mirror"
+          --mirror-ref-file "$RUNNER_TEMP/mirror.ref"
+          --base-ref-file "$RUNNER_TEMP/base.ref"
+          --pass stage2-aarch64 --cores "$(nproc)"
+          --command "bwrap --bind <cross-aarch64 rootfs> / --ro-bind <mirror> /in/mirror --ro-bind <seed1-sources> /in/s1src --ro-bind seed1/stage2.sh /in/stage2.sh --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0 --clearenv --setenv HOME /root --setenv SEED_ARCH aarch64 --setenv JOBS $(nproc) /usr/bin/bash /in/stage2.sh"
+          --sources1-ref-file "$RUNNER_TEMP/sources1.ref"
+          --workflow-commit "${{ github.sha }}"
+          --run-url "$RUN_URL"
+          --workflow-ref "$WORKFLOW_REF"
+          --runner-image "ubuntu-24.04 ${ImageVersion}"
+          --out "$RUNNER_TEMP/predicate.json"
+      - name: publish the aarch64 stage2 image
+        id: publish
+        env:
+          SIGNING_KEY: ${{ secrets.ZPKG_SIGNING_KEY }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" publish
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-stage2-aarch64
+          --dir "$RUNNER_TEMP/root"
+          --predicate "$RUNNER_TEMP/predicate.json"
+          --no-replace
+          --digest-out "$GITHUB_OUTPUT"
+
+  # The replays (the third, repro-native-aarch64, follows native-aarch64), as
+  # seed1.yml's repro jobs: each rebuilds one aarch64 image
+  # from the inputs the publishing job pulled, by digest, and fails when the
+  # published layer differs. They hold no signing key and cannot write a package.
+  repro-cross-aarch64:
+    needs: cross-aarch64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: read
+      id-token: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/lb-setup
+        with:
+          lb-commit: ${{ env.LB_COMMIT }}
+          signing-key: ""
+          oci-password: ${{ secrets.GITHUB_TOKEN }}
+      - name: pull the seed2 image, by the digest given
+        env:
+          SEED2_DIGEST: ${{ inputs.seed2-digest }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          test -n "$SEED2_DIGEST" &&
+          "$RUNNER_TEMP/seedtool" image pull
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed2
+          --expect-digest "$SEED2_DIGEST"
+          --require-fixed-point seed3
+          --dir "$RUNNER_TEMP/root"
+      - name: pull the published distfile mirror (never upstream)
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" mirror pull --require
+          --ref ghcr.io/go-zpkg/seed0-sources:lb-${{ env.LB_COMMIT }}
+          --lb-dir live-bootstrap --mirror-dir "$RUNNER_TEMP/mirror"
+      - name: pull the verified seed1-sources
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" sources1 pull
+          --ref ghcr.io/go-zpkg/seed1-sources:${{ env.SEED1_SOURCES_TAG }}
+          --dir "$RUNNER_TEMP/sources1" --mirror-dir "$RUNNER_TEMP/mirror"
+          --ref-out "$RUNNER_TEMP/sources1.ref"
+      - name: mount points in the image root
+        run: >
+          mkdir -p "$RUNNER_TEMP/root/in/mirror" "$RUNNER_TEMP/root/in/s1src" "$RUNNER_TEMP/root/seed1"
+          && touch "$RUNNER_TEMP/root/in/cross.sh"
+      - name: aarch64 cross toolchain and glibc, offline, under bwrap
+        run: >
+          bwrap --bind "$RUNNER_TEMP/root" /
+          --ro-bind "$RUNNER_TEMP/mirror" /in/mirror
+          --ro-bind "$RUNNER_TEMP/sources1" /in/s1src
+          --ro-bind seed1/cross.sh /in/cross.sh
+          --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0
+          --clearenv --setenv HOME /root --setenv SEED_ARCH aarch64 --setenv JOBS "$(nproc)"
+          /usr/bin/bash /in/cross.sh
+      - name: leave results only, as the publishing job does
+        run: >
+          rm -rf "$RUNNER_TEMP/root/in" &&
+          cp "$RUNNER_TEMP/sources1.ref" "$RUNNER_TEMP/root/seed1/sources.ref"
+      - name: compare with the published aarch64 cross image
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+          PUBLISHED: ${{ needs.cross-aarch64.outputs.digest }}
+        run: >
+          test -n "$PUBLISHED" &&
+          "$RUNNER_TEMP/seedtool" verify-repro
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-cross-aarch64
+          --expect-digest "$PUBLISHED"
+          --dir "$RUNNER_TEMP/root"
+
+  repro-stage2-aarch64:
+    needs: [cross-aarch64, stage2-aarch64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: read
+      id-token: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/lb-setup
+        with:
+          lb-commit: ${{ env.LB_COMMIT }}
+          signing-key: ""
+          oci-password: ${{ secrets.GITHUB_TOKEN }}
+      - name: pull the published aarch64 cross image, by digest
+        env:
+          CROSS_DIGEST: ${{ needs.cross-aarch64.outputs.digest }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          test -n "$CROSS_DIGEST" &&
+          "$RUNNER_TEMP/seedtool" image pull
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-cross-aarch64
+          --expect-digest "$CROSS_DIGEST"
+          --dir "$RUNNER_TEMP/root"
+      - name: pull the published distfile mirror (never upstream)
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" mirror pull --require
+          --ref ghcr.io/go-zpkg/seed0-sources:lb-${{ env.LB_COMMIT }}
+          --lb-dir live-bootstrap --mirror-dir "$RUNNER_TEMP/mirror"
+      - name: pull the verified seed1-sources
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" sources1 pull
+          --ref ghcr.io/go-zpkg/seed1-sources:${{ env.SEED1_SOURCES_TAG }}
+          --dir "$RUNNER_TEMP/sources1" --mirror-dir "$RUNNER_TEMP/mirror"
+          --ref-out "$RUNNER_TEMP/sources1.ref"
+      - name: mount points in the image root
+        run: >
+          mkdir -p "$RUNNER_TEMP/root/in/mirror" "$RUNNER_TEMP/root/in/s1src"
+          && touch "$RUNNER_TEMP/root/in/stage2.sh"
+      - name: libstdc++, base userland, binutils and gcc pass 2 for aarch64, offline, under bwrap
+        run: >
+          bwrap --bind "$RUNNER_TEMP/root" /
+          --ro-bind "$RUNNER_TEMP/mirror" /in/mirror
+          --ro-bind "$RUNNER_TEMP/sources1" /in/s1src
+          --ro-bind seed1/stage2.sh /in/stage2.sh
+          --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0
+          --clearenv --setenv HOME /root --setenv SEED_ARCH aarch64 --setenv JOBS "$(nproc)"
+          /usr/bin/bash /in/stage2.sh
+      - name: leave results only, as the publishing job does
+        run: >
+          rm -rf "$RUNNER_TEMP/root/in" &&
+          cp "$RUNNER_TEMP/sources1.ref" "$RUNNER_TEMP/root/seed1/sources.ref"
+      - name: compare with the published aarch64 stage2 image
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+          PUBLISHED: ${{ needs.stage2-aarch64.outputs.digest }}
+        run: >
+          test -n "$PUBLISHED" &&
+          "$RUNNER_TEMP/seedtool" verify-repro
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-stage2-aarch64
+          --expect-digest "$PUBLISHED"
+          --dir "$RUNNER_TEMP/root"
+
+  native-aarch64:
+    needs: stage2-aarch64
+    runs-on: ubuntu-24.04-arm
+    # The limit of the x86_64 native job, the same steps.
+    timeout-minutes: 150
+    environment: seed-publish
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+      id-token: none
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/lb-setup
+        with:
+          lb-commit: ${{ env.LB_COMMIT }}
+          signing-key: ${{ secrets.ZPKG_SIGNING_KEY }}
+          oci-password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: ./.github/actions/native-aarch64-build
+        with:
+          lb-commit: ${{ env.LB_COMMIT }}
+          stage2-digest: ${{ needs.stage2-aarch64.outputs.digest }}
+          oci-password: ${{ secrets.GITHUB_TOKEN }}
+      - name: publish the aarch64 seed1 image (the sysroot is the root of the image)
+        id: publish
+        env:
+          SIGNING_KEY: ${{ secrets.ZPKG_SIGNING_KEY }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" publish
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed1-aarch64
+          --no-replace --platform linux/arm64
+          --dir "$RUNNER_TEMP/root/seed1/sysroot"
+          --predicate "$RUNNER_TEMP/predicate.json"
+          --digest-out "$GITHUB_OUTPUT"
+
+  repro-native-aarch64:
+    needs: [stage2-aarch64, native-aarch64]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: read
+      id-token: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/lb-setup
+        with:
+          lb-commit: ${{ env.LB_COMMIT }}
+          signing-key: ""
+          oci-password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: ./.github/actions/native-aarch64-build
+        with:
+          lb-commit: ${{ env.LB_COMMIT }}
+          stage2-digest: ${{ needs.stage2-aarch64.outputs.digest }}
+          oci-password: ${{ secrets.GITHUB_TOKEN }}
+      - name: compare with the published aarch64 seed1 image
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+          PUBLISHED: ${{ needs.native-aarch64.outputs.digest }}
+        run: >
+          test -n "$PUBLISHED" &&
+          "$RUNNER_TEMP/seedtool" verify-repro
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed1-aarch64
+          --expect-digest "$PUBLISHED"
+          --dir "$RUNNER_TEMP/root/seed1/sysroot"
+
+  # The native rebuild measured from a branch, before a merge: no environment, no
+  # signing key, no package write, and nothing is published.
+  measure-native-aarch64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    if: github.ref != 'refs/heads/main' && inputs.stage2-digest != ''
+    permissions:
+      contents: read
+      packages: read
+      id-token: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/lb-setup
+        with:
+          lb-commit: ${{ env.LB_COMMIT }}
+          signing-key: ""
+          oci-password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: ./.github/actions/native-aarch64-build
+        with:
+          lb-commit: ${{ env.LB_COMMIT }}
+          stage2-digest: ${{ inputs.stage2-digest }}
+          oci-password: ${{ secrets.GITHUB_TOKEN }}

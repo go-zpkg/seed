@@ -4,7 +4,9 @@
 # and texinfo (LFS chapter 7.7 to 7.11, built with the native gcc 15.2.0 that stage2
 # installed). It runs as root inside bwrap with the stage2 SYSROOT as `/` (the image
 # is published with that sysroot as its root, loader /lib64/ld-linux-x86-64.so.2),
-# no network, and reads only:
+# no network. With SEED_ARCH=aarch64 the root is the sysroot inside the
+# stage2-aarch64 image (loader /lib/ld-linux-aarch64.so.1) and it runs on an
+# aarch64 machine. It reads only:
 #
 #   /in/mirror   the seed0-sources distfile mirror
 #
@@ -22,7 +24,16 @@ JOBS=${JOBS:-4}
 N=/seed1
 SRC=$N/src
 BLD=$N/build
-TGT=x86_64-seed-linux-gnu
+# The machine this builds on and for (a native build), as in stage2.sh.
+SEED_ARCH=${SEED_ARCH:-x86_64}
+case $SEED_ARCH in
+x86_64 | aarch64) ;;
+*)
+	echo "unknown SEED_ARCH $SEED_ARCH" >&2
+	exit 1
+	;;
+esac
+TGT=$SEED_ARCH-seed-linux-gnu
 GCCV=15.2.0
 DEST=
 # shellcheck source=toolchain.sh
@@ -131,7 +142,7 @@ cf_time='$(TZ=UTC date -d "@$SOURCE_DATE_EPOCH")'
 EOF
 	sh Configure -des -Dprefix=/usr -Dvendorprefix=/usr -Duseshrplib \
 		-Dcc=gcc -Dcf_by=seed -Dcf_email=seed@localhost -Dperladmin=root \
-		-Dmyhostname=localhost -Dmydomain=.local -Dmyuname=x86_64-seed-linux-gnu \
+		-Dmyhostname=localhost -Dmydomain=.local -Dmyuname="$TGT" \
 		-Dman1dir=none -Dman3dir=none
 	make -j"$JOBS"
 	make install

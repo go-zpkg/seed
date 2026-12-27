@@ -14,13 +14,30 @@ import (
 // imageCmd groups the commands on a published seed image.
 func imageCmd(getenv func(string) string, pin string) *cobra.Command {
 	m := &cobra.Command{Use: "image", Short: "published seed image commands"}
-	var ref, expect, dir, refOut, statusOut string
+	var ref, expect, dir, refOut, statusOut, fixedPass string
 	var absentOK bool
 	pull := &cobra.Command{
 		Use:   "pull",
 		Short: "pull a signed seed image and extract its rootfs (the input of the next pass)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			// An empty name (an unset variable) must not turn the check off.
+			if cmd.Flags().Changed("require-fixed-point") && fixedPass == "" {
+				return errors.New("--require-fixed-point needs the name of the pass that made the image")
+			}
+			fixedPoint := fixedPass != ""
+			if fixedPoint {
+				// Before anything is extracted. PullImage then requires the tag
+				// to resolve to the digest judged here.
+				if expect == "" {
+					return errors.New("--require-fixed-point needs --expect-digest")
+				}
+				pass, err := seed.CheckFixedPoint(ref, pin, expect, fixedPass, seed.DefaultAuth(getenv))
+				if err != nil {
+					return err
+				}
+				fmt.Fprintf(cmd.OutOrStdout(), "fixed point %s: pass %s was built from it and produced it\n", expect, pass)
+			}
 			res, err := seed.PullImage(ref, pin, expect, dir, seed.DefaultAuth(getenv))
 			if errors.Is(err, seed.ErrTagAbsent) && absentOK {
 				// Only a definitive "no such tag" gets here; a bad signature, a
@@ -46,6 +63,7 @@ func imageCmd(getenv func(string) string, pin string) *cobra.Command {
 	fl.StringVar(&ref, "ref", "", "registry/repo:tag of the published image")
 	fl.StringVar(&expect, "expect-digest", "", "sha256:<hex> the tag must resolve to (refuse otherwise)")
 	fl.StringVar(&dir, "dir", "", "directory to fill (absent or empty)")
+	fl.StringVar(&fixedPass, "require-fixed-point", "", "`pass`: refuse unless a signed attestation shows that this pass built --expect-digest from itself (seed3, for seed2 == seed3)")
 	fl.StringVar(&refOut, "ref-out", "", "write <repo>@<digest> of the pulled image to this file")
 	_ = pull.MarkFlagRequired("ref")
 	_ = pull.MarkFlagRequired("dir")

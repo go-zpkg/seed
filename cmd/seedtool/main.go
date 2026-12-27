@@ -39,7 +39,7 @@ func rootCmd(getenv func(string) string, pin string) *cobra.Command {
 		SilenceErrors: false,
 	}
 	root.AddCommand(mirrorCmd(getenv, pin), provenanceCmd(), publishCmd(getenv, pin), checkKeyCmd(getenv, pin),
-		imageCmd(getenv, pin), verifyReproCmd(getenv, pin), treeCmd(), sources1Cmd(getenv, pin))
+		imageCmd(getenv, pin), verifyReproCmd(getenv, pin), treeCmd(), sources1Cmd(getenv, pin), elfCmd())
 	return root
 }
 
@@ -297,8 +297,8 @@ func provenanceCmd() *cobra.Command {
 }
 
 func publishCmd(getenv func(string) string, pin string) *cobra.Command {
-	var ref, dir, file, predicate, keyEnv, source, refOut, digestOut string
-	var noOverwrite bool
+	var ref, dir, file, predicate, keyEnv, source, refOut, digestOut, platform string
+	var noOverwrite, noReplace bool
 	c := &cobra.Command{
 		Use:   "publish",
 		Short: "push a directory or tar as a signed OCI image (fail-closed without a key)",
@@ -337,7 +337,7 @@ func publishCmd(getenv func(string) string, pin string) *cobra.Command {
 				}
 				payload = name
 			}
-			res, err := seed.Publish(seed.Target{PublicKey: pin, Ref: ref, Source: source, NoOverwrite: noOverwrite, Remote: seed.DefaultAuth(getenv)}, payload, pred, key)
+			res, err := seed.Publish(seed.Target{PublicKey: pin, Ref: ref, Source: source, NoOverwrite: noOverwrite, NoReplace: noReplace, Platform: platform, Remote: seed.DefaultAuth(getenv)}, payload, pred, key)
 			if err != nil {
 				return err
 			}
@@ -360,7 +360,9 @@ func publishCmd(getenv func(string) string, pin string) *cobra.Command {
 	c.Flags().StringVar(&digestOut, "digest-out", "", "append `digest=sha256:<hex>` to this file (GITHUB_OUTPUT)")
 	fl := c.Flags()
 	fl.BoolVar(&noOverwrite, "no-overwrite", false, "refuse when the tag already exists (immutable tags)")
+	fl.BoolVar(&noReplace, "no-replace", false, "refuse when the tag already names another digest (the same digest passes)")
 	fl.StringVar(&ref, "ref", "", "registry/repo:tag to push")
+	fl.StringVar(&platform, "platform", "", "linux/amd64 or linux/arm64, written in the image config (default: none)")
 	fl.StringVar(&dir, "dir", "", "directory to archive and push")
 	fl.StringVar(&file, "file", "", "tar file to push as is")
 	fl.StringVar(&predicate, "predicate", "", "provenance predicate (JSON) to attest")

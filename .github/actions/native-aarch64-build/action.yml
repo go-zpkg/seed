@@ -1,0 +1,119 @@
+name: native-aarch64-build
+description: >
+  The native aarch64 rebuild of seed1 (DESIGN.md, M5), shared by the job that
+  publishes it, its replay and the branch measurement: pull the stage2-aarch64
+  image by digest, run seed1/native.sh with its aarch64 sysroot as /, check the
+  result alone in a container made of it, and write the provenance predicate.
+  Nothing here holds a signing key or publishes. It leaves the tree in
+  $RUNNER_TEMP/root/seed1/sysroot and the predicate in
+  $RUNNER_TEMP/predicate.json. lb-setup must have run before it.
+
+inputs:
+  lb-commit:
+    description: the live-bootstrap commit (40 hex)
+    required: true
+  stage2-digest:
+    description: the manifest digest (sha256:...) of the stage2-aarch64 image
+    required: true
+  oci-password:
+    description: the registry token, read access is enough
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: pull the stage2-aarch64 image, by digest
+      shell: bash
+      env:
+        STAGE2_DIGEST: ${{ inputs.stage2-digest }}
+        OCI_USERNAME: ${{ github.actor }}
+        OCI_PASSWORD: ${{ inputs.oci-password }}
+      run: >
+        test -n "$STAGE2_DIGEST" &&
+        "$RUNNER_TEMP/seedtool" image pull
+        --ref ghcr.io/go-zpkg/seed0:lb-${{ inputs.lb-commit }}-stage2-aarch64
+        --expect-digest "$STAGE2_DIGEST"
+        --dir "$RUNNER_TEMP/root"
+        --ref-out "$RUNNER_TEMP/base.ref"
+    - name: pull the published distfile mirror (never upstream)
+      shell: bash
+      env:
+        OCI_USERNAME: ${{ github.actor }}
+        OCI_PASSWORD: ${{ inputs.oci-password }}
+      run: >
+        "$RUNNER_TEMP/seedtool" mirror pull --require
+        --ref ghcr.io/go-zpkg/seed0-sources:lb-${{ inputs.lb-commit }}
+        --lb-dir live-bootstrap --mirror-dir "$RUNNER_TEMP/mirror"
+        --ref-out "$RUNNER_TEMP/mirror.ref"
+    - name: mount points in the sysroot
+      shell: bash
+      # These run on the host, inside a pulled tree: a symlinked seed1 or
+      # sysroot, or an `in` it already holds (a symlink, dangling or not,
+      # included), could lead the writes elsewhere.
+      run: |
+        sysroot="$RUNNER_TEMP/root/seed1/sysroot"
+        if test -L "$RUNNER_TEMP/root/seed1" || test -L "$sysroot"; then
+          echo "::error::seed1 or sysroot of the pulled tree is a symlink"
+          exit 1
+        fi
+        in="$sysroot/in"
+        if test -e "$in" || test -L "$in"; then
+          echo "::error::the pulled sysroot already holds /in"
+          exit 1
+        fi
+        mkdir -p "$in/mirror"
+        touch "$in/native.sh" "$in/toolchain.sh"
+    - name: native aarch64 rebuild, offline, under bwrap
+      # The stage2 sysroot is the root: only the aarch64 toolchain is visible.
+      shell: bash
+      run: >
+        bwrap --bind "$RUNNER_TEMP/root/seed1/sysroot" /
+        --ro-bind "$RUNNER_TEMP/mirror" /in/mirror
+        --ro-bind seed1/native.sh /in/native.sh
+        --ro-bind seed1/toolchain.sh /in/toolchain.sh
+        --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0
+        --clearenv --setenv HOME /root --setenv SEED_ARCH aarch64 --setenv JOBS "$(nproc)"
+        /usr/bin/bash /in/native.sh
+    - name: disk used by the build (measurement, printed in the log)
+      shell: bash
+      run: >
+        df -h "$RUNNER_TEMP" && du -sh "$RUNNER_TEMP/root/seed1/sysroot"
+    - name: leave the seed1 root only
+      shell: bash
+      run: rm -rf "$RUNNER_TEMP/root/seed1/sysroot/in"
+    - name: every ELF file of the tree is readable and aarch64
+      shell: bash
+      run: >
+        "$RUNNER_TEMP/seedtool" elf check
+        --dir "$RUNNER_TEMP/root/seed1/sysroot" --machine aarch64 --min-files 500
+    - name: the tree alone, FROM scratch, compiles and runs C and C++ with no network
+      shell: bash
+      run: >
+        tar -C "$RUNNER_TEMP/root/seed1/sysroot" --owner=0 --group=0 --numeric-owner
+        -cf "$RUNNER_TEMP/scratch.tar" . &&
+        docker import --platform linux/arm64 "$RUNNER_TEMP/scratch.tar" seed1-scratch &&
+        rm "$RUNNER_TEMP/scratch.tar" &&
+        docker run --rm --network none --platform linux/arm64
+        --cap-drop ALL --security-opt no-new-privileges --pids-limit 512
+        -v "$GITHUB_WORKSPACE/seed1/scratch.sh:/scratch.sh:ro"
+        seed1-scratch /usr/bin/bash /scratch.sh
+    - name: write the provenance predicate
+      shell: bash
+      env:
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        WORKFLOW_REF: ${{ github.workflow_ref }}
+      run: >
+        "$RUNNER_TEMP/seedtool" provenance
+        --lb-dir live-bootstrap --lb-commit ${{ inputs.lb-commit }}
+        --submodule-status "$RUNNER_TEMP/submodules.txt"
+        --mirror-dir "$RUNNER_TEMP/mirror"
+        --mirror-ref-file "$RUNNER_TEMP/mirror.ref"
+        --base-ref-file "$RUNNER_TEMP/base.ref"
+        --sources1-ref-file "$RUNNER_TEMP/root/seed1/sources.ref"
+        --pass seed1-aarch64 --cores "$(nproc)"
+        --command "bwrap --bind <stage2-aarch64 /seed1/sysroot> / --ro-bind <mirror> /in/mirror --ro-bind seed1/native.sh /in/native.sh --ro-bind seed1/toolchain.sh /in/toolchain.sh --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0 --clearenv --setenv HOME /root --setenv SEED_ARCH aarch64 --setenv JOBS $(nproc) /usr/bin/bash /in/native.sh"
+        --workflow-commit "${{ github.sha }}"
+        --run-url "$RUN_URL"
+        --workflow-ref "$WORKFLOW_REF"
+        --runner-image "ubuntu-24.04-arm ${ImageVersion}"
+        --out "$RUNNER_TEMP/predicate.json"

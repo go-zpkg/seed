@@ -1,8 +1,9 @@
 #!/usr/bin/bash
 # seed1 `cross` job, steps 1-4 (DESIGN.md, M3 plan): kernel UAPI headers, a
-# cross binutils, gcc pass 1, and glibc 2.41, for x86_64-linux-gnu, built by the
-# seed0 pass3 compilers. It runs as root inside bwrap with the pass3 rootfs as
-# `/`, no network, and reads only:
+# cross binutils, gcc pass 1, and glibc 2.41, for $SEED_ARCH-linux-gnu. The x86_64
+# job (the default) builds them with the seed0 pass3 compilers; the aarch64 job
+# (DESIGN.md, M5) with the seed2 image's. It runs as root inside bwrap with that
+# image as `/`, no network, and reads only:
 #
 #   /in/mirror   the seed0-sources distfile mirror (gcc, binutils, gmp, mpfr, mpc)
 #   /in/s1src    the verified seed1-sources artifact (glibc, linux)
@@ -16,7 +17,27 @@ JOBS=${JOBS:-4}
 S=/seed1
 SRC=$S/src
 BLD=$S/build
-TGT=x86_64-seed-linux-gnu
+# The target. What differs between the two: the kernel's name for it, the line
+# of gcc's multilib config that sends 64-bit libraries to lib64, and the dynamic
+# loader's absolute name. The aarch64 loader lives in /lib, so that sysroot has
+# no lib64 at all.
+# Not named ARCH: the kernel's and other makefiles read that from the environment.
+SEED_ARCH=${SEED_ARCH:-x86_64}
+case $SEED_ARCH in
+x86_64)
+	KARCH=x86_64 T_LINUX=i386/t-linux64 ABI=m64=
+	LOADER=/lib64/ld-linux-x86-64.so.2
+	;;
+aarch64)
+	KARCH=arm64 T_LINUX=aarch64/t-aarch64-linux ABI=mabi.lp64=
+	LOADER=/lib/ld-linux-aarch64.so.1
+	;;
+*)
+	echo "unknown SEED_ARCH $SEED_ARCH" >&2
+	exit 1
+	;;
+esac
+TGT=$SEED_ARCH-seed-linux-gnu
 TOOLS=$S/tools
 SYSROOT=$S/sysroot
 
@@ -79,7 +100,8 @@ unpack() {
 	sortlt
 	# Merged-usr sysroot, and the x86_64 loader's directory.
 	ln -s usr/lib "$SYSROOT/lib"
-	mkdir -p "$SYSROOT/usr/lib" "$SYSROOT/usr/bin" "$SYSROOT/usr/sbin" "$SYSROOT/lib64"
+	mkdir -p "$SYSROOT/usr/lib" "$SYSROOT/usr/bin" "$SYSROOT/usr/sbin"
+	if [ "$SEED_ARCH" = x86_64 ]; then mkdir -p "$SYSROOT/lib64"; fi
 	ln -s usr/bin "$SYSROOT/bin"
 	ln -s usr/sbin "$SYSROOT/sbin"
 }
@@ -89,7 +111,7 @@ headers() {
 	make mrproper
 	# `headers_install` needs rsync, which pass3 lacks: build into usr/include
 	# in the tree and copy the .h files (the LFS 5.4 recipe).
-	make -j"$JOBS" ARCH=x86_64 HOSTCC=gcc headers
+	make -j"$JOBS" ARCH="$KARCH" HOSTCC=gcc headers
 	find usr/include -type f ! -name '*.h' -delete
 	cp -r usr/include "$SYSROOT/usr"
 }
@@ -105,9 +127,12 @@ binutils() {
 }
 
 gcc1() {
-	# x86_64 libraries go in lib, not lib64 (LFS 5.3): the target libraries that
+	# 64-bit libraries go in lib, not lib64 (LFS 5.3): the target libraries that
 	# stage 2 installs with this compiler's multi-os-directory land in /usr/lib.
-	sed -e '/m64=/s/lib64/lib/' -i.orig "$SRC/gcc-15.2.0/gcc/config/i386/t-linux64"
+	local t=$SRC/gcc-15.2.0/gcc/config/$T_LINUX
+	sed -e "/$ABI/s/lib64/lib/" -i.orig "$t"
+	# A sed that matches nothing succeeds: assert the edit is there.
+	grep -q -F "$ABI../lib\$(" "$t"
 	mkdir -p "$BLD/gcc"
 	cd "$BLD/gcc"
 	"$SRC/gcc-15.2.0/configure" --target="$TGT" --prefix="$TOOLS" \
@@ -145,7 +170,21 @@ sanity() {
 	echo 'int main(void){return 0;}' >dummy.c
 	"$TGT-gcc" -xc dummy.c -o dummy
 	readelf -l dummy >dummy.rl
-	grep -F '/lib64/ld-linux-x86-64.so.2' dummy.rl
+	grep -F "$LOADER]" dummy.rl
+	if [ "$SEED_ARCH" != x86_64 ]; then
+		# Nothing built for the target runs here: check what the files say.
+		readelf -h dummy >dummy.rh
+		grep -F 'AArch64' dummy.rh
+		readelf -h "$SYSROOT/usr/lib/${LOADER##*/}" >dummy.rh
+		grep -F 'AArch64' dummy.rh
+		grep -a -q -F 'release version 2.41' "$SYSROOT/usr/lib/libc.so.6"
+		echo 'int main(){return 0;}' >dummy.cc
+		"$TGT-g++" -c dummy.cc -o dummy.o
+		test ! -e "$SYSROOT/lib64"
+		test ! -e "$SYSROOT/usr/lib64"
+		rm -f dummy dummy.c dummy.cc dummy.o dummy.rl dummy.rh
+		return 0
+	fi
 	# The new loader must be glibc 2.41 and must run the binary against the new
 	# libc: that proves the glibc we built is the one in use (the /lib64 link is
 	# made when the sysroot becomes a root, in a later job).
