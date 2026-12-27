@@ -372,9 +372,10 @@ the two seed1 jobs that make a self-hosting sysroot, `cross.sh` then
 provenance). Both images are an x86_64 root carrying an aarch64 sysroot in
 `/seed1/sysroot`, and their configs name no platform.
 
-The base image is the M4 fixed point (seed2 == seed3,
-`sha256:5a975a68edbe8e597dfbb77ff043b357bc6d45ccb91b2fcad3832c6bb3b8bbf3`),
-not seed1: it is the one image that reproduces itself from its own compilers.
+The base image is the M4 fixed point (seed2 == seed3;
+`sha256:297c93beed0792e98f59798b96cf524e3648408ab1f13c7f3565848a080b8070` for
+`r2`, `sha256:5a975a68edbe8e597dfbb77ff043b357bc6d45ccb91b2fcad3832c6bb3b8bbf3`
+for the first revision), not seed1: it is the one image that reproduces itself from its own compilers.
 
 What `SEED_ARCH` changes:
 
@@ -442,17 +443,32 @@ Measured once on a hosted `ubuntu-24.04-arm` runner (4 cores), branch run
 | `elf check` | 695 ELF files, 3674 archive members, all aarch64 |
 | `scratch.sh`, no network | ok |
 
-This run published nothing. The published image and its replay are under
-"Replays" below.
+This run published nothing. The published images and their replays are under
+"Replays" below. The table is the first revision; `elf check` on the published
+`-seed1-aarch64-r2` tree counts 694 ELF files and 3721 archive members, all
+aarch64 (run 52135380849, job 161238930209).
 
 #### Checks around the three images (go-zpkg/seed#31)
 
 **Replays.** `repro-cross-aarch64` and `repro-stage2-aarch64`, like the replay
 jobs of `seed1.yml`, and `repro-native-aarch64` rebuild each image from the
 inputs the publishing job used and fail when `verify-repro` finds another layer.
-They hold no signing key, have no environment and can only read packages. Each
-of the three printed `verdict: IDENTICAL (every entry and the layer diffID
-agree)` on 2026-12-26, on branch `main`:
+They hold no signing key, have no environment and can only read packages.
+
+The current images are the second revision (`r2`), built and replayed on
+2026-12-27 in run 52135380849, from `main` commit
+`1fc9282839cb55249632b2528bfc1bf62a1aea5f` and the r2 fixed point
+`sha256:297c93beed0792e98f59798b96cf524e3648408ab1f13c7f3565848a080b8070`. Each
+replay printed `verdict: IDENTICAL (every entry and the layer diffID agree)`:
+
+| image | image digest, layer (sha256) | entries | build job, replay job |
+| --- | --- | --- | --- |
+| `-cross-aarch64-r2` | `b4de0baef68f1af2bb65dc7e898d3772fb997c0b1ba27b4d42f16f4e7637ffa5`, layer `4ad9d062a3655038b9ef5e9a347ff147c806ae60246e44a827b51865e02a02eb` | 20358 | 161211639048, 161224439482 |
+| `-stage2-aarch64-r2` | `b2299665703051d0ec2c990a4b3043d9a8d1ab9b362aeaff9ae284fbcb6e8897`, layer `402a6af9c4bb41203ece6bdab76472c78ea9e9c4d2a97f618c55a54eece3d9e3` | 23272 | 161224439373, 161238930213 |
+| `-seed1-aarch64-r2` | `0cbcedbdd7ce091971e3a34a04279433f16340117ba82f8ce06b38339fb20304`, layer `aecdac89a4fe170f06e780fc2d6fccbc53ea3c5f49eb0a2e2d41e26b1f7d3a01` | 16744 | 161238930209, 161248546790 |
+
+The first revision is SUPERSEDED by them and stays published. Its three replays
+printed the same verdict on 2026-12-26, on branch `main`:
 
 | image | image digest, layer (sha256) | entries | replayed in run (`main` commit) |
 | --- | --- | --- | --- |
@@ -486,9 +502,10 @@ the fixed point is, observed: a pass whose input and output are one image. It
 needs no digest, pass name or registry written in Go code, and it follows the chain when
 `LB_COMMIT` or a script changes. A digest committed in the repository was the
 other choice; it would have to be bumped by hand after each new fixed point.
-Checked on the published images on 2026-12-26: `sha256:5a975a68...` passes
-(the seed3 statement), the stage2 image `sha256:ac47eccd...` is refused. The
-check trusts what the signing key signed; it does not rebuild anything.
+Checked on the images published on 2026-12-26: `sha256:5a975a68...` (the
+first-revision fixed point) passes with the seed3 statement, the stage2 image
+`sha256:ac47eccd...` is refused. The r2 fixed point `sha256:297c93be...` passed
+the same check in run 52135380849. The check trusts what the signing key signed; it does not rebuild anything.
 `cosign verify-attestation` verifies the DSSE signature and predicate type and
 can apply a CUE or Rego policy (docs.sigstore.dev, "Verifying attestations");
 its documentation does not describe comparing the subject with a dependency,
@@ -515,7 +532,7 @@ of the tag, `SEED1_REV` in the workflows: `-seed1-r2`, `-seed2-r2`, `-seed3-r2`,
 changes one of them bumps the revision in the same PR, in every workflow that
 names it (`TestWorkflowTagsCarryTheRevision` refuses a disagreement or a tag left
 without it). The tags with no revision are the first one and stay as they are;
-the digests given above for M4 and M5 are theirs. The x86_64 `-cross` and
+the digests marked SUPERSEDED above are theirs. The x86_64 `-cross` and
 `-stage2` images have had one revision only and carry none. Consequences: a rerun
 whose output is not bit-identical is refused; and the check and the tag write
 are two requests, so two concurrent publishers are not excluded by it (the
