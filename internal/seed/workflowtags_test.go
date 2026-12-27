@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -45,7 +46,19 @@ func TestWorkflowTagsCarryTheRevision(t *testing.T) {
 			t.Fatal(err)
 		}
 		rel = filepath.ToSlash(rel)
-		for _, m := range revLine.FindAllSubmatch(b, -1) {
+		revs := revLine.FindAllSubmatch(b, -1)
+		if strings.HasPrefix(rel, "workflows/") && ends[rel] != "" && len(revs) != 1 {
+			t.Errorf("%s: SEED1_REV is defined %d times, want once", rel, len(revs))
+		}
+		// The revision is an input of the native build action alone: a call
+		// without it would end the tag in "-", and another action would ignore it.
+		for _, step := range strings.Split(string(b), "\n      - ")[1:] {
+			native := strings.HasPrefix(step, "uses: ./.github/actions/native-aarch64-build\n")
+			if passes := strings.Contains(step, "\n          seed1-rev: ${{ env.SEED1_REV }}\n"); passes != native {
+				t.Errorf("%s: a step passes seed1-rev: %v, calls native-aarch64-build: %v:\n%.120s", rel, passes, native, step)
+			}
+		}
+		for _, m := range revs {
 			if rev == "" {
 				rev = string(m[1])
 			}

@@ -86,7 +86,6 @@ jobs:
       - uses: ./.github/actions/lb-setup
         with:
           lb-commit: ${{ env.LB_COMMIT }}
-          seed1-rev: ${{ env.SEED1_REV }}
           signing-key: ${{ secrets.ZPKG_SIGNING_KEY }}
           oci-password: ${{ secrets.GITHUB_TOKEN }}
       - name: pull the seed2 image, by the digest given
@@ -194,7 +193,6 @@ jobs:
       - uses: ./.github/actions/lb-setup
         with:
           lb-commit: ${{ env.LB_COMMIT }}
-          seed1-rev: ${{ env.SEED1_REV }}
           signing-key: ${{ secrets.ZPKG_SIGNING_KEY }}
           oci-password: ${{ secrets.GITHUB_TOKEN }}
       - name: pull the aarch64 cross image, by the digest the cross job published
@@ -307,7 +305,6 @@ jobs:
       - uses: ./.github/actions/lb-setup
         with:
           lb-commit: ${{ env.LB_COMMIT }}
-          seed1-rev: ${{ env.SEED1_REV }}
           signing-key: ""
           oci-password: ${{ secrets.GITHUB_TOKEN }}
       - name: pull the seed2 image, by the digest given
@@ -384,7 +381,6 @@ jobs:
       - uses: ./.github/actions/lb-setup
         with:
           lb-commit: ${{ env.LB_COMMIT }}
-          seed1-rev: ${{ env.SEED1_REV }}
           signing-key: ""
           oci-password: ${{ secrets.GITHUB_TOKEN }}
       - name: pull the published aarch64 cross image, by digest
@@ -464,7 +460,6 @@ jobs:
       - uses: ./.github/actions/lb-setup
         with:
           lb-commit: ${{ env.LB_COMMIT }}
-          seed1-rev: ${{ env.SEED1_REV }}
           signing-key: ${{ secrets.ZPKG_SIGNING_KEY }}
           oci-password: ${{ secrets.GITHUB_TOKEN }}
       - uses: ./.github/actions/native-aarch64-build
@@ -503,7 +498,6 @@ jobs:
       - uses: ./.github/actions/lb-setup
         with:
           lb-commit: ${{ env.LB_COMMIT }}
-          seed1-rev: ${{ env.SEED1_REV }}
           signing-key: ""
           oci-password: ${{ secrets.GITHUB_TOKEN }}
       - uses: ./.github/actions/native-aarch64-build
@@ -541,7 +535,6 @@ jobs:
       - uses: ./.github/actions/lb-setup
         with:
           lb-commit: ${{ env.LB_COMMIT }}
-          seed1-rev: ${{ env.SEED1_REV }}
           signing-key: ""
           oci-password: ${{ secrets.GITHUB_TOKEN }}
       - uses: ./.github/actions/native-aarch64-build
