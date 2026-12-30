@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -144,7 +145,8 @@ type Inputs struct {
 	// Command is what the build ran. Empty means the live-bootstrap rootfs.py
 	// command of pass1..pass3; any other pass must say its own.
 	Command string
-	// Sources1Ref is the seed1-sources image (<repo>@sha256:<hex>) a seed1 build read;
+	// Sources1Ref is the seed1-sources (or seed1-tools-sources) image
+	// (<repo>@sha256:<hex>) a build read, recorded under its repository's name;
 	// WorkflowCommit is the go-zpkg/seed commit whose scripts ran. Both are required
 	// for a pass other than pass1..pass3.
 	Sources1Ref    string
@@ -164,6 +166,13 @@ func refDigest(ref string) (string, error) {
 		return "", fmt.Errorf("image %q is not <repo>@sha256:<64 hex>", ref)
 	}
 	return hexd, nil
+}
+
+// sourcesName names a sources image in the dependencies by the last element of
+// its repository: seed1-sources, or seed1-tools-sources for the tools.
+func sourcesName(ref string) string {
+	repo, _, _ := strings.Cut(ref, "@")
+	return path.Base(repo)
 }
 
 const (
@@ -258,7 +267,7 @@ func Predicate(in Inputs) (map[string]any, error) {
 			return nil, fmt.Errorf("seed1-sources %w", err)
 		}
 		deps = append(deps, map[string]any{
-			"name":   "seed1-sources",
+			"name":   sourcesName(in.Sources1Ref),
 			"uri":    in.Sources1Ref,
 			"digest": map[string]string{"sha256": hexd},
 		})

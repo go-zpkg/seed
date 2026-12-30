@@ -83,9 +83,11 @@ func noPanic(t *testing.T, pin string, args ...string) (out string, err error) {
 
 // oneFilePerRule is a layer holding one file under the first prefix of every
 // owning rule of the table.
-func oneFilePerRule() []string {
+func oneFilePerRule() []string { return oneFilePer(seed.Seed1Rules) }
+
+func oneFilePer(rules []seed.Pack1Rule) []string {
 	var files []string
-	for _, r := range seed.Seed1Rules {
+	for _, r := range rules {
 		switch {
 		case r.Drop:
 		case len(r.Prefixes) > 0:
@@ -106,6 +108,30 @@ func TestPack1Command(t *testing.T) {
 	}
 	if !strings.Contains(got, "split ") {
 		t.Errorf("output: %s", got)
+	}
+}
+
+// --table picks the table: each image is cut by its own and refused by the other.
+func TestPack1CommandTable(t *testing.T) {
+	ref, pin, digest := publishLayerTree(t, oneFilePer(seed.ToolsRules), false)
+	run := func(table ...string) (string, error) {
+		args := []string{"image", "pack1", "--ref", ref, "--expect-digest", digest, "--out", filepath.Join(t.TempDir(), "out")}
+		return noPanic(t, pin, append(args, table...)...)
+	}
+	got, err := run("--table", "tools")
+	if err != nil {
+		t.Fatalf("the tools image was refused by its own table: %v", err)
+	}
+	for _, want := range []string{"perl.org@5.44.0: ", "gnu.org/autoconf@2.73: "} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output lacks %q: %s", want, got)
+		}
+	}
+	if _, err := run(); !errors.Is(err, seed.ErrUnclaimed) {
+		t.Errorf("the default table cut a tools image: err = %v", err)
+	}
+	if _, err := run("--table", "seed2"); err == nil || !strings.Contains(err.Error(), "--table") {
+		t.Errorf("unknown table: err = %v", err)
 	}
 }
 

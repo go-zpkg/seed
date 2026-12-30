@@ -178,6 +178,34 @@ signature verifies under the lock's key, whichever registry serves it. The
 repository that builds from the artifacts commits the lock.
 The lock is written only if every publish succeeded and was read back unchanged.
 
+**The base build tools.** zpkb adds a fixed set of tools to every recipe
+(`BaseToolchain` in its `build/build.go`). seed1 lacks autoconf, automake,
+libtool, help2man and pkg-config, and its perl (5.42.0) is outside the `~5.44`
+that zpkb requires. A lock cut from seed1 alone therefore refuses every build
+with "the seed.lock does not list this artifact". `seed1/tools.sh` builds the
+missing tools, perl 5.44.0 and texinfo 7.3 on a copy of the seed1 image, and
+`seed1-tools.yml` publishes the result as its own image, `-tools-r1`.
+
+- One image, one lock: a lock has one `source`. The `tools` image contains all of
+  seed1, so its lock covers everything and no consumer has to merge two.
+- perl and texinfo are replaced, not added beside the old ones: two versions
+  under `/usr` would own the same files.
+- `internal/seed/pack1rules_tools.go` derives the `tools` table from the seed1
+  one: two versions replaced, five projects added, 31 in all. bison's claim on
+  `share/aclocal` narrows to its own file, because automake, libtool and
+  pkg-config install there too. `seedtool image pack1 --table` selects the table;
+  an unknown name is refused before any network call.
+- `tools.sh` leaves the other files of the image alone, so the 24 other packages
+  come out with the digests already published. Measured on a local build of the
+  `tools` root over seed1 r2: 31 packages, 24 identical to the published ones,
+  7 new. The image is part of the build identity, so all 31 get tags of their
+  own; a lock names a digest, and either tag of an identical package serves it.
+- Six sources are verified by OpenPGP signature, perl by its Sigstore bundle,
+  offline, against a committed trusted root and a pinned issuer and identity
+  (`internal/keyless`). This is in a command of its own, `cmd/toolsrc`, because
+  the Sigstore libraries would double the size of `seedtool`.
+- Still not covered by any seed lock: clang/LLVM and Go.
+
 ### M4: seed2, seed3 and the fixed point
 
 `seed1/seed2.sh` rebuilds the toolchain (glibc 2.41, binutils 2.41, gcc 15.2.0)
@@ -528,7 +556,8 @@ so does a registry that cannot say. The mirror and seed1-sources keep
 `--no-overwrite`, which refuses any existing tag. Published tags are never moved
 and never deleted. So the images `seed1/*.sh` changes carry a revision at the end
 of the tag, `SEED1_REV` in the workflows: `-seed1-r2`, `-seed2-r2`, `-seed3-r2`,
-`-cross-aarch64-r2`, `-stage2-aarch64-r2`, `-seed1-aarch64-r2`. A change that
+`-cross-aarch64-r2`, `-stage2-aarch64-r2`, `-seed1-aarch64-r2`. The `-tools-r1`
+image has its own, `TOOLS_REV`. A change that
 changes one of them bumps the revision in the same PR, in every workflow that
 names it (`TestWorkflowTagsCarryTheRevision` refuses a disagreement or a tag left
 without it). The tags with no revision are the first one and stay as they are;

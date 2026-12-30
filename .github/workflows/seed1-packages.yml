@@ -1,14 +1,23 @@
 name: seed1-packages
 
-# seed1-packages: repackage the published seed1 root image into signed zpkg
-# artifacts, one per project (glibc, gcc, binutils, coreutils, ...), in the
-# registry ghcr.io/go-zpkg/seed1-packages, and emit seed.lock: the registry, the
-# trusted public key and the digest of every artifact, each read back from the
-# registry after its publish. The lock is meant to be reviewed and committed by
-# the repository that builds from these artifacts.
+# seed1-packages: repackage a published root image into signed zpkg artifacts,
+# one per project (glibc, gcc, binutils, coreutils, ...), in the registry
+# ghcr.io/go-zpkg/seed1-packages, and emit seed.lock: the registry, the trusted
+# public key and the digest of every artifact, each read back from the registry
+# after its publish. The lock is meant to be reviewed and committed by the
+# repository that builds from these artifacts.
 #
-# The split is by seedtool's reviewed rules (internal/seed/pack1rules.go): every
-# file of the image belongs to exactly one project, or the run refuses.
+# The image is seed1 (seed1.yml), or tools: seed1 plus the build tools it lacks
+# (seed1-tools.yml). A run publishes every package of its image. seed1-tools
+# leaves the files of the packages the two share as they are, so those keep their
+# digests. The image is part of each artifact's build identity, so a tools run
+# publishes them under tags of its own; running again on the same image reuses
+# the tags, and zpkb then refuses different bytes. The seed.lock of a tools run
+# lists everything.
+#
+# The split is by seedtool's reviewed rules (internal/seed/pack1rules.go and
+# pack1rules_tools.go): every file of the image belongs to exactly one project,
+# or the run refuses.
 #
 # Manual only: a publish is a decision, not a side effect of a push. No network
 # beyond the registry: the image is pulled by the digest given as input, and its
@@ -17,8 +26,13 @@ name: seed1-packages
 on:
   workflow_dispatch:
     inputs:
-      seed1-digest:
-        description: "the manifest digest (sha256:...) of the seed1 image (ghcr.io/go-zpkg/seed0:lb-<commit>-seed1-<rev>) to repackage"
+      image:
+        description: "the image to repackage: seed1 (lb-<commit>-seed1-<rev>) or tools (lb-<commit>-tools-<rev>)"
+        required: true
+        type: choice
+        options: [seed1, tools]
+      image-digest:
+        description: "the manifest digest (sha256:...) of that image in ghcr.io/go-zpkg/seed0"
         required: true
         type: string
 
@@ -33,6 +47,8 @@ env:
   LB_COMMIT: 390b0f2633f1fbcf0da8120fae580df6ab81e178
   # The revision of the seed1 images (the same as in seed1.yml, see there).
   SEED1_REV: r2
+  # The revision of the tools image (the same as in seed1-tools.yml, see there).
+  TOOLS_REV: r1
   # A released zpkb; bumped by a reviewed PR, never floating.
   ZPKB_VERSION: v0.157.1
 
@@ -68,16 +84,26 @@ jobs:
         env:
           SIGNING_KEY: ${{ secrets.ZPKG_SIGNING_KEY }}
         run: '"$RUNNER_TEMP/seedtool" check-key'
-      - name: split the seed1 image into per-project tarballs
+      - name: split the image into per-project tarballs
         env:
           OCI_USERNAME: ${{ github.actor }}
           OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
-          SEED1_DIGEST: ${{ inputs.seed1-digest }}
-        run: >
-          "$RUNNER_TEMP/seedtool" image pack1
-          --ref "ghcr.io/go-zpkg/seed0:lb-${LB_COMMIT}-seed1-${SEED1_REV}"
-          --expect-digest "$SEED1_DIGEST"
-          --out "$RUNNER_TEMP/packs"
+          IMAGE: ${{ inputs.image }}
+          IMAGE_DIGEST: ${{ inputs.image-digest }}
+        run: |
+          case "$IMAGE" in
+          seed1) ref="ghcr.io/go-zpkg/seed0:lb-${LB_COMMIT}-seed1-${SEED1_REV}" ;;
+          tools) ref="ghcr.io/go-zpkg/seed0:lb-${LB_COMMIT}-tools-${TOOLS_REV}" ;;
+          *)
+            echo "::error::unknown image"
+            exit 1
+            ;;
+          esac
+          "$RUNNER_TEMP/seedtool" image pack1 \
+            --ref "$ref" \
+            --expect-digest "$IMAGE_DIGEST" \
+            --table "$IMAGE" \
+            --out "$RUNNER_TEMP/packs"
       - name: write the signing key to a file
         env:
           SIGNING_KEY: ${{ secrets.ZPKG_SIGNING_KEY }}
@@ -88,13 +114,13 @@ jobs:
         env:
           OCI_USERNAME: ${{ github.actor }}
           OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
-          SEED1_DIGEST: ${{ inputs.seed1-digest }}
+          IMAGE_DIGEST: ${{ inputs.image-digest }}
         run: |
           PATH="$RUNNER_TEMP/bin:$PATH" "$RUNNER_TEMP/seedtool" image publish-packs \
             --dir "$RUNNER_TEMP/packs" \
             --to oci://ghcr.io/go-zpkg/seed1-packages \
             --sign-key "$RUNNER_TEMP/signing.key" \
-            --source "ghcr.io/go-zpkg/seed0@${SEED1_DIGEST}" \
+            --source "ghcr.io/go-zpkg/seed0@${IMAGE_DIGEST}" \
             --lock-out "$RUNNER_TEMP/seed.lock"
       - name: remove the signing key file
         if: always()
