@@ -57,10 +57,31 @@ type KeyPin struct {
 // Mirror (it is already in seed0-sources under Name; only its signature is
 // stored) holds. Unxz means the signature covers the decompressed stream
 // (kernel.org signs the tar, not the .xz).
+//
+// A source whose upstream publishes a sigstore bundle and no OpenPGP signature
+// has Issuer and Identity in place of Signer: the bundle must carry a
+// certificate that this issuer gave to exactly this identity. SigURL is then
+// the URL of the bundle.
 type SrcPin struct {
 	Name, SHA256, Signer string
 	Store, Mirror, Unxz  bool
 	URL, SigURL          string
+	Issuer, Identity     string
+
+	keyless KeylessFunc
+}
+
+// KeylessFunc checks that bundle is a sigstore signature of the file whose
+// sha256 is digest, made by identity as issuer vouched for it.
+type KeylessFunc func(bundle []byte, digest, issuer, identity string) error
+
+// UseKeyless gives every sigstore source its verifier. The verifier is passed
+// in because it links sigstore-go, which seedtool, the program that holds the
+// signing key, must not; without one, a sigstore source is refused.
+func (p *Pins) UseKeyless(fn KeylessFunc) {
+	for i := range p.Srcs {
+		p.Srcs[i].keyless = fn
+	}
 }
 
 // SigName is the file name the signature is stored under.
@@ -97,6 +118,7 @@ func validHTTPS(s string) error {
 //
 //	key <fpr> <urlA> <urlB>
 //	src <name> <sha256> <fpr> <flags> <url> <sig-url>
+//	sigstore <name> <sha256> <issuer> <identity> store|mirror <url> <bundle-url>
 //
 // flags is a comma list of store|mirror, unxz, or "-". '#' starts a comment.
 func ParsePins(r io.Reader) (*Pins, error) {
@@ -172,6 +194,16 @@ func ParsePins(r io.Reader) (*Pins, error) {
 			}
 			names[s.Name] = true
 			p.Srcs = append(p.Srcs, s)
+		case "sigstore":
+			s, err := parseSigstore(f)
+			if err != nil {
+				return nil, fail(err)
+			}
+			if names[s.Name] {
+				return nil, fail(fmt.Errorf("source %s twice", s.Name))
+			}
+			names[s.Name] = true
+			p.Srcs = append(p.Srcs, s)
 		default:
 			return nil, fail(fmt.Errorf("unknown line type %q", f[0]))
 		}
@@ -180,11 +212,38 @@ func ParsePins(r io.Reader) (*Pins, error) {
 		return nil, err
 	}
 	for _, s := range p.Srcs {
+		if s.Issuer != "" {
+			continue // a sigstore source names an identity, not a key
+		}
 		if !keys[s.Signer] {
 			return nil, fmt.Errorf("source %s: signer %s has no key line", s.Name, s.Signer)
 		}
 	}
 	return p, nil
+}
+
+// parseSigstore reads one sigstore line. The bundle covers the published file
+// itself, so there is no unxz flag.
+func parseSigstore(f []string) (SrcPin, error) {
+	if len(f) != 8 {
+		return SrcPin{}, fmt.Errorf("sigstore line wants 8 fields, has %d", len(f))
+	}
+	s := SrcPin{Name: f[1], SHA256: f[2], Issuer: f[3], Identity: f[4], URL: f[6], SigURL: f[7]}
+	switch f[5] {
+	case "store":
+		s.Store = true
+	case "mirror":
+		s.Mirror = true
+	default:
+		return SrcPin{}, fmt.Errorf("sigstore flag %q is neither store nor mirror", f[5])
+	}
+	if err := errors.Join(validName(s.Name), validChecksum(s.SHA256), validHTTPS(s.Issuer), validHTTPS(s.URL), validHTTPS(s.SigURL)); err != nil {
+		return SrcPin{}, err
+	}
+	if s.Name == pinsName || strings.HasSuffix(s.Name, ".sig") {
+		return SrcPin{}, fmt.Errorf("name %q is reserved", s.Name)
+	}
+	return s, nil
 }
 
 func hostOf(s string) string {
@@ -336,6 +395,15 @@ func checkFile(s SrcPin, path string, sig []byte, keys openpgp.EntityList) error
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != s.SHA256 {
 		return fmt.Errorf("%s: sha256 %s, pinned %s", s.Name, got, s.SHA256)
+	}
+	if s.Issuer != "" {
+		if s.keyless == nil {
+			return fmt.Errorf("%s: this program does not verify sigstore bundles", s.Name)
+		}
+		if err := s.keyless(sig, s.SHA256, s.Issuer, s.Identity); err != nil {
+			return fmt.Errorf("%s: %w", s.Name, err)
+		}
+		return nil
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return err

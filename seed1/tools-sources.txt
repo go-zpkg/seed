@@ -1,0 +1,47 @@
+# Pin list of the base tools built on top of seed1 (seed1/tools.sh).
+# Grammar: internal/seed/seed1src.go (ParsePins); seed1/sources.txt explains
+# the key and src lines. One more kind of line is used here:
+#
+#   sigstore <file> <sha256> <issuer> <identity> <flags> <url> <bundle-url>
+#
+# for a release that is signed with a sigstore bundle and has no OpenPGP
+# signature. The bundle is checked offline by cmd/toolsrc, against the trusted
+# root committed in seed1/tools-keys, next to the keys of the signers below.
+#
+# This list and its artifact are separate from seed1/sources.txt: the seed1
+# images and their sources do not change when a tool does.
+#
+# The two hosts of a key must serve the same state of it. Three keys do not use
+# the default pair, gnu-keyring.gpg and keyserver.ubuntu.com:
+#
+#   automake    keyserver.ubuntu.com still serves the older subkey binding, in
+#               which 12375a12 may sign; the current one makes it encrypt-only.
+#   libtool     gnu-keyring.gpg predates the extension of the key to 2027-02-16,
+#               so there the key had expired before 2.6.2 was signed.
+#   pkg-config  the key is taken from two keyservers. They synchronise with each
+#               other, so this pair is weaker evidence than the others.
+#
+# The help2man signature is DSA over SHA-1 (made in 2022): it is checked, but
+# what identifies that archive is its sha256 here.
+
+key 82f854f3ce73174b8b63174091fcc32b6769aa64 https://ftp.gnu.org/gnu/gnu-keyring.gpg https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x82F854F3CE73174B8B63174091FCC32B6769AA64
+key 6c222ea6b2bd216aa406516ac868f0b6de38409d https://ftp.gnu.org/gnu/gnu-keyring.gpg https://keys.openpgp.org/vks/v1/by-fingerprint/6C222EA6B2BD216AA406516AC868F0B6DE38409D
+key fa26ca784be188927f22b99f6570ea01146f7354 https://keys.openpgp.org/vks/v1/by-fingerprint/FA26CA784BE188927F22B99F6570EA01146F7354 https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0xFA26CA784BE188927F22B99F6570EA01146F7354
+key 87ea44d150d89615e39a3feef0dc8e00b28c5995 https://ftp.gnu.org/gnu/gnu-keyring.gpg https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x87EA44D150D89615E39A3FEEF0DC8E00B28C5995
+key eaf669b31e31e1decbd11513ddbc579dab37fba9 https://ftp.gnu.org/gnu/gnu-keyring.gpg https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0xEAF669B31E31E1DECBD11513DDBC579DAB37FBA9
+key 6b99ce97f17f48c27f722d71023a4420c7ec6914 https://pgpkeys.eu/pks/lookup?op=get&options=mr&search=0x6B99CE97F17F48C27F722D71023A4420C7EC6914 https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x6B99CE97F17F48C27F722D71023A4420C7EC6914
+
+src autoconf-2.73.tar.xz 9fd672b1c8425fac2fa67fa0477b990987268b90ff36d5f016dae57be0d6b52e 82f854f3ce73174b8b63174091fcc32b6769aa64 store https://ftp.gnu.org/gnu/autoconf/autoconf-2.73.tar.xz https://ftp.gnu.org/gnu/autoconf/autoconf-2.73.tar.xz.sig
+src automake-1.20.tar.xz f6f34dad4cbe395715762b0710f7c511e39bd5cf777e6b95818ccbecf7714248 6c222ea6b2bd216aa406516ac868f0b6de38409d store https://ftp.gnu.org/gnu/automake/automake-1.20.tar.xz https://ftp.gnu.org/gnu/automake/automake-1.20.tar.xz.sig
+src libtool-2.6.2.tar.xz 2ef1067c16c97db930fd740cc9bc3d3ba9a583804ae5ac42cc3e8719e49e191e fa26ca784be188927f22b99f6570ea01146f7354 store https://ftp.gnu.org/gnu/libtool/libtool-2.6.2.tar.xz https://ftp.gnu.org/gnu/libtool/libtool-2.6.2.tar.xz.sig
+src help2man-1.49.3.tar.xz 4d7e4fdef2eca6afe07a2682151cea78781e0a4e8f9622142d9f70c083a2fd4f 87ea44d150d89615e39a3feef0dc8e00b28c5995 store https://ftp.gnu.org/gnu/help2man/help2man-1.49.3.tar.xz https://ftp.gnu.org/gnu/help2man/help2man-1.49.3.tar.xz.sig
+src texinfo-7.3.tar.xz 51f74eb0f51cfa9873b85264dfdd5d46e8957ec95b88f0fb762f63d9e164c72e eaf669b31e31e1decbd11513ddbc579dab37fba9 store https://ftp.gnu.org/gnu/texinfo/texinfo-7.3.tar.xz https://ftp.gnu.org/gnu/texinfo/texinfo-7.3.tar.xz.sig
+src pkg-config-0.29.2.tar.gz 6fc69c01688c9458a57eb9a1664c9aba372ccda420a02bf4429fe610e7e7d591 6b99ce97f17f48c27f722d71023a4420c7ec6914 store https://pkgconfig.freedesktop.org/releases/pkg-config-0.29.2.tar.gz https://pkgconfig.freedesktop.org/releases/pkg-config-0.29.2.tar.gz.asc
+
+# perl 5.44.0 has no OpenPGP signature. CPAN serves a sigstore bundle, and it
+# covers the .tar.gz only: the one published next to the .tar.xz signs the
+# .tar.gz digest too, so the .tar.gz is what is pinned. The identity is the
+# address of the person who tagged v5.44.0 in github.com/Perl/perl5. Upstream
+# does not publish a list of release signers, so this pin says "the same person
+# signed the tarball and made the tag", not "upstream named this signer".
+sigstore perl-5.44.0.tar.gz 3b855066b92491cb40e86affb1ca57d1a388aa43e51b91c7806a32c2f65f96c3 https://github.com/login/oauth fawaka@gmail.com store https://www.cpan.org/src/5.0/perl-5.44.0.tar.gz https://www.cpan.org/src/5.0/perl-5.44.0.tar.gz.sigstore.json

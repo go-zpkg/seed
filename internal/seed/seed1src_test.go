@@ -489,30 +489,38 @@ func TestFetchKey(t *testing.T) {
 }
 
 func TestLoadKeysCommitted(t *testing.T) {
-	// The committed pin list, committed keys: every signer has a key file.
-	raw, err := os.ReadFile(filepath.Join("..", "..", "seed1", "sources.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	p, err := ParsePins(bytes.NewReader(raw))
-	if err != nil {
-		t.Fatal(err)
-	}
-	keys, err := LoadKeys(filepath.Join("..", "..", "seed1", "keys"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	have := map[string]bool{}
-	for _, e := range keys {
-		have[fprOf(e)] = true
-	}
-	for _, k := range p.Keys {
-		if !have[k.Fpr] {
-			t.Errorf("no committed key for %s", k.Fpr)
-		}
-	}
-	if len(keys) != len(p.Keys) {
-		t.Errorf("%d committed keys, %d pinned", len(keys), len(p.Keys))
+	// Each committed pin list has its own directory of keys, which holds the keys
+	// of its signers and no other.
+	for _, l := range []struct{ pins, keys string }{
+		{"sources.txt", "keys"},
+		{"tools-sources.txt", "tools-keys"},
+	} {
+		t.Run(l.pins, func(t *testing.T) {
+			raw, err := os.ReadFile(filepath.Join("..", "..", "seed1", l.pins))
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, err := ParsePins(bytes.NewReader(raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			keys, err := LoadKeys(filepath.Join("..", "..", "seed1", l.keys))
+			if err != nil {
+				t.Fatal(err)
+			}
+			have := map[string]bool{}
+			for _, e := range keys {
+				have[fprOf(e)] = true
+			}
+			for _, k := range p.Keys {
+				if !have[k.Fpr] {
+					t.Errorf("no committed key for %s", k.Fpr)
+				}
+			}
+			if len(keys) != len(p.Keys) {
+				t.Errorf("%d committed keys, %d pinned", len(keys), len(p.Keys))
+			}
+		})
 	}
 }
 
@@ -523,6 +531,7 @@ func FuzzParsePins(f *testing.F) {
 	}
 	f.Add([]byte("key " + strings.Repeat("a", 40) + " https://a/k https://b/k\n"))
 	f.Add([]byte("src x " + strings.Repeat("b", 64) + " " + strings.Repeat("a", 40) + " store https://a/x https://a/x.sig\n"))
+	f.Add([]byte("sigstore x " + strings.Repeat("b", 64) + " https://i/o me@x.example store https://a/x https://a/x.json\n"))
 	f.Add([]byte("# only a comment"))
 	f.Fuzz(func(t *testing.T, in []byte) {
 		p, err := ParsePins(bytes.NewReader(in))
