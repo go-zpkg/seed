@@ -53,15 +53,19 @@ env:
   SEED1_REV: r2
 
 jobs:
-  seed1-sources:
+  # Parses what upstream hosts send: no environment, no signing key, no write
+  # permission. The live-bootstrap tree is already published: the passes that
+  # built the pass3 image given as input pulled it.
+  fetch-sources:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    environment: seed-publish
     if: github.ref == 'refs/heads/main'
     permissions:
       contents: read
-      packages: write
+      packages: read
       id-token: none
+    outputs:
+      sources: ${{ steps.pull.outputs.sources }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -69,7 +73,7 @@ jobs:
       - uses: ./.github/actions/lb-setup
         with:
           lb-commit: ${{ env.LB_COMMIT }}
-          signing-key: ${{ secrets.ZPKG_SIGNING_KEY }}
+          signing-key: ""
           oci-password: ${{ secrets.GITHUB_TOKEN }}
       - name: pull the seed0 distfile mirror (required)
         env:
@@ -95,8 +99,60 @@ jobs:
         run: >
           "$RUNNER_TEMP/seedtool" sources1 fetch
           --dir "$RUNNER_TEMP/sources1" --mirror-dir "$RUNNER_TEMP/mirror"
-      - name: publish seed1-sources (first run of this tag only)
+      - name: hand the sources to the publishing job (first run of this tag only)
         if: steps.pull.outputs.sources == 'absent'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: seed1-sources
+          path: ${{ runner.temp }}/sources1
+          if-no-files-found: error
+          retention-days: 1
+
+  # Holds the signing key: no request to upstream. It signs only what it has
+  # itself verified against the committed pins and keys, and the signed mirror.
+  seed1-sources:
+    needs: fetch-sources
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: seed-publish
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+      id-token: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/lb-setup
+        if: needs.fetch-sources.outputs.sources == 'absent'
+        with:
+          lb-commit: ${{ env.LB_COMMIT }}
+          signing-key: ""
+          oci-password: ${{ secrets.GITHUB_TOKEN }}
+      - name: pull the seed0 distfile mirror (first run of this tag only)
+        if: needs.fetch-sources.outputs.sources == 'absent'
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" mirror pull --require
+          --ref ghcr.io/go-zpkg/seed0-sources:lb-${{ env.LB_COMMIT }}
+          --lb-dir live-bootstrap --mirror-dir "$RUNNER_TEMP/mirror"
+          --ref-out "$RUNNER_TEMP/mirror.ref"
+      - name: take the fetched sources (first run of this tag only)
+        if: needs.fetch-sources.outputs.sources == 'absent'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: seed1-sources
+          path: ${{ runner.temp }}/sources1
+      - name: verify them again (first run of this tag only)
+        if: needs.fetch-sources.outputs.sources == 'absent'
+        run: >
+          "$RUNNER_TEMP/seedtool" sources1 verify
+          --dir "$RUNNER_TEMP/sources1" --mirror-dir "$RUNNER_TEMP/mirror"
+      - name: publish seed1-sources (first run of this tag only)
+        if: needs.fetch-sources.outputs.sources == 'absent'
         env:
           SIGNING_KEY: ${{ secrets.ZPKG_SIGNING_KEY }}
           OCI_USERNAME: ${{ github.actor }}

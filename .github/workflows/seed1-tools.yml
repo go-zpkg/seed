@@ -7,7 +7,8 @@ name: seed1-tools
 #   sources  ghcr.io/go-zpkg/seed1-tools-sources:<tag>
 #            the upstream tarballs of seed1/tools-sources.txt, each checked
 #            against its upstream signature (OpenPGP under a key pinned by
-#            fingerprint, or sigstore for perl) by cmd/toolsrc.
+#            fingerprint, or sigstore for perl) by cmd/toolsrc. fetch-sources
+#            gets them without the signing key; sources verifies and signs them.
 #   tools    ghcr.io/go-zpkg/seed0:lb-<commit>-tools-<rev>
 #            the published seed1 image, by digest, plus what seed1/tools.sh
 #            builds in it under bwrap with no network.
@@ -45,24 +46,25 @@ env:
   TOOLS_REV: r1
 
 jobs:
-  sources:
+  # Parses what upstream hosts send: no environment, no signing key, no write
+  # permission.
+  fetch-sources:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    environment: seed-publish
     if: github.ref == 'refs/heads/main'
     permissions:
       contents: read
-      packages: write
+      packages: read
       id-token: none
+    outputs:
+      sources: ${{ steps.pull.outputs.sources }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: ./.github/actions/lb-setup
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
-          lb-commit: ${{ env.LB_COMMIT }}
-          signing-key: ${{ secrets.ZPKG_SIGNING_KEY }}
-          oci-password: ${{ secrets.GITHUB_TOKEN }}
+          go-version-file: go.mod
       - name: build toolsrc
         run: go build -o "$RUNNER_TEMP/toolsrc" ./cmd/toolsrc
       - name: pull the published sources, if there are any
@@ -78,8 +80,47 @@ jobs:
       - name: fetch and verify the upstream tarballs (first run of this tag only)
         if: steps.pull.outputs.sources == 'absent'
         run: '"$RUNNER_TEMP/toolsrc" fetch --dir "$RUNNER_TEMP/tools-sources"'
-      - name: publish the sources (first run of this tag only)
+      - name: hand the sources to the publishing job (first run of this tag only)
         if: steps.pull.outputs.sources == 'absent'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: tools-sources
+          path: ${{ runner.temp }}/tools-sources
+          if-no-files-found: error
+          retention-days: 1
+
+  # Holds the signing key: no request to upstream. It signs only what it has
+  # itself verified against the committed pins and keys.
+  sources:
+    needs: fetch-sources
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: seed-publish
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+      id-token: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+      - name: build seedtool and toolsrc
+        run: go build -o "$RUNNER_TEMP/" ./cmd/seedtool ./cmd/toolsrc
+      - name: take the fetched sources (first run of this tag only)
+        if: needs.fetch-sources.outputs.sources == 'absent'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: tools-sources
+          path: ${{ runner.temp }}/tools-sources
+      - name: verify them again (first run of this tag only)
+        if: needs.fetch-sources.outputs.sources == 'absent'
+        run: '"$RUNNER_TEMP/toolsrc" verify --dir "$RUNNER_TEMP/tools-sources"'
+      - name: publish the sources (first run of this tag only)
+        if: needs.fetch-sources.outputs.sources == 'absent'
         env:
           SIGNING_KEY: ${{ secrets.ZPKG_SIGNING_KEY }}
           OCI_USERNAME: ${{ github.actor }}

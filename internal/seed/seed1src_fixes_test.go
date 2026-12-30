@@ -2,6 +2,7 @@ package seed
 
 import (
 	"bytes"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -408,5 +409,42 @@ func TestVerifySourcesRefusesWantedSymlink(t *testing.T) {
 	err := VerifySources(f.pins, f.keys, out, f.mirror)
 	if err == nil || !strings.Contains(err.Error(), "unexpected entry") || !strings.Contains(err.Error(), "plain-1.tar.gz") {
 		t.Fatalf("symlink for a wanted file: %v", err)
+	}
+}
+
+// The directory comes from another job: a PINS or .sig file of any size is
+// refused by its size, before it is held in memory.
+func TestVerifySourcesRefusesOversizedFiles(t *testing.T) {
+	for name, max := range map[string]int64{"PINS": maxPinsBytes, "plain-1.tar.gz.sig": maxSigBytes} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			out := filepath.Join(t.TempDir(), "out")
+			if err := FetchSources(f.pins, f.keys, out, f.mirror, f.srv.Client()); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Truncate(filepath.Join(out, name), max+1); err != nil {
+				t.Fatal(err)
+			}
+			wantErr(t, VerifySources(f.pins, f.keys, out, f.mirror), "is larger than")
+		})
+	}
+}
+
+func TestReadBounded(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "f")
+	if err := os.WriteFile(p, []byte("abcd"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := readBounded(p, 4); err != nil || string(b) != "abcd" {
+		t.Fatalf("a file of exactly the bound: %q, %v", b, err)
+	}
+	_, err := readBounded(p, 3)
+	wantErr(t, err, "is larger than 3 bytes")
+	if _, err := readBounded(filepath.Join(dir, "none"), 4); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a missing file: %v", err)
+	}
+	if b, err := readBounded(dir, 4); err == nil {
+		t.Fatalf("a directory was read as %q", b)
 	}
 }

@@ -75,8 +75,11 @@ tarball, whose sha256 live-bootstrap records independently: `mpc-1.2.1` was
 signed in 2020 with a key that expired in 2015. A revoked key, a signature with
 its own lifetime and any unpinned signer are always refused. Builds never fetch: they run
 `sources1 pull`, which verifies the signed image and re-verifies every file.
-The workflow is `.github/workflows/seed1.yml` (manual, `main` only, `seed-publish`
-environment); a change to the pin list needs a new `SEED1_SOURCES_TAG`.
+The workflow is `.github/workflows/seed1.yml` (manual, `main` only); a change to
+the pin list needs a new `SEED1_SOURCES_TAG`. The job that contacts upstream,
+`fetch-sources`, has no environment, no signing key and no package write; the
+`seed1-sources` job (`seed-publish` environment) verifies what it was handed again,
+from the committed pins and keys, before it signs. `seed1-tools.yml` does the same.
 
 The mirror of a given live-bootstrap commit is published **once** and its tag
 is immutable: the workflow runs `seedtool mirror pull`, which takes

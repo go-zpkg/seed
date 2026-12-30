@@ -580,7 +580,7 @@ func VerifySources(p *Pins, keys openpgp.EntityList, dir, mirrorDir string) erro
 		sort.Strings(miss)
 		return fmt.Errorf("missing from %s: %s", dir, strings.Join(miss, ", "))
 	}
-	got, err := os.ReadFile(filepath.Join(dir, pinsName))
+	got, err := readBounded(filepath.Join(dir, pinsName), maxPinsBytes)
 	if err != nil {
 		return err
 	}
@@ -588,7 +588,7 @@ func VerifySources(p *Pins, keys openpgp.EntityList, dir, mirrorDir string) erro
 		return errors.New("PINS in the artifact differ from the committed pins: bump the artifact tag with the pins")
 	}
 	for _, s := range p.Srcs {
-		sig, err := os.ReadFile(filepath.Join(dir, s.SigName()))
+		sig, err := readBounded(filepath.Join(dir, s.SigName()), maxSigBytes)
 		if err != nil {
 			return err
 		}
@@ -604,6 +604,24 @@ func VerifySources(p *Pins, keys openpgp.EntityList, dir, mirrorDir string) erro
 		}
 	}
 	return nil
+}
+
+// readBounded reads a whole file of at most max bytes; a longer one is refused
+// after max+1 bytes, whatever its size.
+func readBounded(path string, max int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > max {
+		return nil, fmt.Errorf("%s is larger than %d bytes", path, max)
+	}
+	return b, nil
 }
 
 // FetchKey gets the key with primary fingerprint k.Fpr from both hosts and
