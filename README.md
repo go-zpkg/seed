@@ -246,9 +246,11 @@ the seed1 image plus the build tools it lacks (next section):
 - `seedtool image publish-packs` publishes each tarball with `zpkb publish`,
   signed with the go-zpkg key, into `oci://ghcr.io/go-zpkg/seed1-packages`, and
   writes `seed.lock`: the registry, the trusted public key, the digest of the
-  image the tarballs were cut from, and the digest of every artifact. Publishing
-  the same bytes again under an existing tag is accepted; different bytes are
-  refused. The lock
+  image the tarballs were cut from, and the digest of every artifact. The
+  image is part of each artifact's build identity, so a package cut from another
+  image gets a tag of its own, even with the same bytes, and consumers find it by
+  its digest. Publishing the same image again reuses the tags: the same bytes are
+  accepted, different bytes are refused. The lock
   is validated before anything is published. After each publish the digest is read
   back from the registry and compared with the tarball's; a difference stops the
   run and no lock is written. The lock is uploaded as a workflow artifact.

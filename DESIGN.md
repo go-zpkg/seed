@@ -196,9 +196,10 @@ missing tools, perl 5.44.0 and texinfo 7.3 on a copy of the seed1 image, and
   pkg-config install there too. `seedtool image pack1 --table` selects the table;
   an unknown name is refused before any network call.
 - `tools.sh` leaves the other files of the image alone, so the 24 other packages
-  should come out with the digests already published. `zpkb publish` refuses
-  different bytes under an existing tag. The split of a real `tools` image has
-  not run yet.
+  come out with the digests already published. Measured on a local build of the
+  `tools` root over seed1 r2: 31 packages, 24 identical to the published ones,
+  7 new. The image is part of the build identity, so all 31 get tags of their
+  own; a lock names a digest, and either tag of an identical package serves it.
 - Six sources are verified by OpenPGP signature, perl by its Sigstore bundle,
   offline, against a committed trusted root and a pinned issuer and identity
   (`internal/keyless`). This is in a command of its own, `cmd/toolsrc`, because

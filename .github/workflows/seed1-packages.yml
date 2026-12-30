@@ -9,9 +9,11 @@ name: seed1-packages
 #
 # The image is seed1 (seed1.yml), or tools: seed1 plus the build tools it lacks
 # (seed1-tools.yml). A run publishes every package of its image. seed1-tools
-# leaves the files of the packages the two share as they are, so publishing those
-# again must give the same bytes: zpkb accepts identical bytes under an existing
-# tag and refuses different ones. The seed.lock of a tools run lists everything.
+# leaves the files of the packages the two share as they are, so those keep their
+# digests. The image is part of each artifact's build identity, so a tools run
+# publishes them under tags of its own; running again on the same image reuses
+# the tags, and zpkb then refuses different bytes. The seed.lock of a tools run
+# lists everything.
 #
 # The split is by seedtool's reviewed rules (internal/seed/pack1rules.go and
 # pack1rules_tools.go): every file of the image belongs to exactly one project,
