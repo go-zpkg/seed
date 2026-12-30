@@ -68,13 +68,18 @@ primary fingerprint; each signer key is fetched from two independent hosts
 (`seedtool sources1 keys`) and committed in `seed1/keys`. `seedtool sources1
 fetch` downloads, bounds the size, checks the sha256 and the OpenPGP detached
 signature (a kernel `.tar.sign` signs the uncompressed tar, so it is checked on
-the decompressed stream, with a decompression bound). A signature made by a key
-that has since expired is accepted when it is cryptographically valid and the
-signer is the pinned fingerprint; a revoked key, a signature with its own
-lifetime and any unpinned signer are refused. Builds never fetch: they run
+the decompressed stream, with a decompression bound). Key expiry is judged at the
+date of the signature: a key that has expired since is accepted, one that had
+already expired when it signed is refused. The one exception is a `mirror`
+tarball, whose sha256 live-bootstrap records independently: `mpc-1.2.1` was
+signed in 2020 with a key that expired in 2015. A revoked key, a signature with
+its own lifetime and any unpinned signer are always refused. Builds never fetch: they run
 `sources1 pull`, which verifies the signed image and re-verifies every file.
-The workflow is `.github/workflows/seed1.yml` (manual, `main` only, `seed-publish`
-environment); a change to the pin list needs a new `SEED1_SOURCES_TAG`.
+The workflow is `.github/workflows/seed1.yml` (manual, `main` only); a change to
+the pin list needs a new `SEED1_SOURCES_TAG`. The job that contacts upstream,
+`fetch-sources`, has no environment, no signing key and no package write; the
+`seed1-sources` job (`seed-publish` environment) verifies what it was handed again,
+from the committed pins and keys, before it signs. `seed1-tools.yml` does the same.
 
 The mirror of a given live-bootstrap commit is published **once** and its tag
 is immutable: the workflow runs `seedtool mirror pull`, which takes
