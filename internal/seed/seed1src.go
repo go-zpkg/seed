@@ -300,8 +300,8 @@ func (r legacyRing) KeysByIdUsage(id uint64, usage byte) []openpgp.Key {
 var nowFn = time.Now
 
 // VerifySig checks that sig is a valid detached OpenPGP signature of data by
-// the key whose primary fingerprint is fpr. Key and binding expiry are not
-// judged (see below); revocation is.
+// the key whose primary fingerprint is fpr. Key expiry is judged at the date of
+// the signature, not today (see below); revocation always counts.
 func VerifySig(keys openpgp.EntityList, fpr string, data io.Reader, sig []byte) error {
 	if bytes.HasPrefix(bytes.TrimSpace(sig), []byte("-----BEGIN PGP")) {
 		blk, err := armor.Decode(bytes.NewReader(sig))
@@ -337,7 +337,8 @@ func VerifySig(keys openpgp.EntityList, fpr string, data io.Reader, sig []byte) 
 	// cryptographic check succeeded (read.go checkMessageSignatureDetails: the
 	// caller "may choose to ignore" these two). A release is signed once and
 	// its key may have expired (the GNU keyring's mpc key did in 2015) or been
-	// refreshed since; revocation and every other error stay fatal.
+	// refreshed since; validWhenSigned judges the key at the signature's date.
+	// Revocation and every other error stay fatal.
 	if signer != nil && (errors.Is(err, pgperrors.ErrKeyExpired) || errors.Is(err, pgperrors.ErrSignatureExpired)) {
 		err = nil
 	}
@@ -350,6 +351,30 @@ func VerifySig(keys openpgp.EntityList, fpr string, data io.Reader, sig []byte) 
 	}
 	if got := hex.EncodeToString(signer.PrimaryKey.Fingerprint); got != fpr {
 		return fmt.Errorf("signed by %s, pinned %s", got, fpr)
+	}
+	return validWhenSigned(signer, s)
+}
+
+// errKeyNotValid marks a cryptographically good signature by the pinned signer
+// whose key was outside its validity period at the signature's date.
+var errKeyNotValid = errors.New("was not valid when the signature was made")
+
+// validWhenSigned refuses a signature dated outside the validity period of the
+// key that made it or of its primary key, with errKeyNotValid. The date is the
+// signer's own claim: a stolen expired key can still backdate, which only the
+// pinned sha256 stops.
+func validWhenSigned(signer *openpgp.Entity, s *packet.Signature) error {
+	at := s.CreationTime
+	self, _ := signer.PrimarySelfSignature()
+	if signer.PrimaryKey.KeyExpired(self, at) {
+		return fmt.Errorf("primary key %X %w (%s)", signer.PrimaryKey.Fingerprint, errKeyNotValid, at.UTC().Format(time.RFC3339))
+	}
+	for _, sub := range signer.Subkeys {
+		// By key ID, as go-crypto selected the key: the issuer fingerprint
+		// subpacket is not what it checked against.
+		if sub.PublicKey.KeyId == *s.IssuerKeyId && sub.PublicKey.KeyExpired(sub.Sig, at) {
+			return fmt.Errorf("subkey %X %w (%s)", sub.PublicKey.Fingerprint, errKeyNotValid, at.UTC().Format(time.RFC3339))
+		}
 	}
 	return nil
 }
@@ -413,6 +438,16 @@ func checkFile(s SrcPin, path string, sig []byte, keys openpgp.EntityList) error
 	data, err := s.reader(f)
 	if err != nil {
 		return err
+	}
+	// A mirror tarball's sha256 has a second, independent record: live-bootstrap's
+	// own steps/*/sources. That is what vouches for it when the signer's key had
+	// already expired (mpc-1.2.1, signed in 2020 with a key that expired in 2015).
+	// Every other refusal stands, a bad signature included.
+	if s.Mirror {
+		if err := VerifySig(keys, s.Signer, data, sig); err != nil && !errors.Is(err, errKeyNotValid) {
+			return fmt.Errorf("%s: %w", s.Name, err)
+		}
+		return nil
 	}
 	if err := VerifySig(keys, s.Signer, data, sig); err != nil {
 		return fmt.Errorf("%s: %w", s.Name, err)
