@@ -246,9 +246,14 @@ func TestSeed1RulesFollowThePins(t *testing.T) {
 // The first rule that has a path owns it, so a wide pattern silently takes a
 // path that a later rule names in full (bin/sha*sum took perl's bin/shasum).
 // Every path the table names literally must be owned by the rule that names it.
-func TestSeed1RulesOwnWhatTheyName(t *testing.T) {
+func TestSeed1RulesOwnWhatTheyName(t *testing.T) { ownWhatTheyName(t, Seed1Rules) }
+
+func TestToolsRulesOwnWhatTheyName(t *testing.T) { ownWhatTheyName(t, ToolsRules) }
+
+func ownWhatTheyName(t *testing.T, rules []Pack1Rule) {
+	t.Helper()
 	checked := 0
-	for i, r := range Seed1Rules {
+	for i, r := range rules {
 		if r.Drop {
 			continue
 		}
@@ -260,10 +265,10 @@ func TestSeed1RulesOwnWhatTheyName(t *testing.T) {
 		}
 		for _, name := range names {
 			checked++
-			if dropped(Seed1Rules, name) {
+			if dropped(rules, name) {
 				t.Errorf("%s of %s is dropped", name, r.Project)
 			}
-			for _, earlier := range Seed1Rules[:i] {
+			for _, earlier := range rules[:i] {
 				if !earlier.Drop && earlier.claims(name) {
 					t.Errorf("%s of %s goes to %s", name, r.Project, earlier.Project)
 				}
@@ -276,9 +281,14 @@ func TestSeed1RulesOwnWhatTheyName(t *testing.T) {
 }
 
 // Every rule of the real table names a project and a version.
-func TestSeed1RulesShape(t *testing.T) {
+func TestSeed1RulesShape(t *testing.T) { rulesShape(t, Seed1Rules) }
+
+func TestToolsRulesShape(t *testing.T) { rulesShape(t, ToolsRules) }
+
+func rulesShape(t *testing.T, rules []Pack1Rule) {
+	t.Helper()
 	seen := map[string]bool{}
-	for i, r := range Seed1Rules {
+	for i, r := range rules {
 		if r.Drop {
 			if r.Project != "" || r.Version != "" {
 				t.Errorf("rule %d: a Drop rule names a project", i)
