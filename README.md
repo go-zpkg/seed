@@ -12,8 +12,12 @@ toolchain up to its fixed point (seed2 == seed3), and the aarch64 toolchain
 cross-built from that fixed point, with gcc then rebuilt natively on arm.
 aarch64 has no fixed point of its own yet. The first part of M6 is published
 too: the x86_64 seed1 as 26 signed zpkg packages (see "Package visibility").
-What remains is building from them: the packages go-zpkg distributes today are
-not built from this seed yet.
+The base tools that seed1 lacks and package recipes expect (autoconf, automake,
+libtool, help2man, pkg-config, newer perl and texinfo) have their build and
+workflow here (see "seed1-tools" below) but are not published yet. What remains
+of M6: publishing them, building the go-zpkg packages from this seed (those
+distributed today are not), removing the go-pkgx staging, and a gate that
+refuses go-pkgx as a source.
 
 The `seed` workflow chains `pass1`, `pass2` and `pass3` as
 live-bootstrap's own `bwrap.yml` does. Each pass is its own job, starts from the
@@ -47,9 +51,12 @@ verifies its signature.
 | `ghcr.io/go-zpkg/seed0:lb-<commit>-cross-aarch64-<rev>` | M5: x86_64 root with a cross-built aarch64 sysroot in `/seed1/sysroot` |
 | `ghcr.io/go-zpkg/seed0:lb-<commit>-stage2-aarch64-<rev>` | M5: the same, after the stage that makes the sysroot self-hosting |
 | `ghcr.io/go-zpkg/seed0:lb-<commit>-seed1-aarch64-<rev>` | M5: the aarch64 tree with gcc and the build tools rebuilt natively on an arm runner, as the root of the image (`linux/arm64`); glibc, binutils and the base userland are the cross-built ones |
+| `ghcr.io/go-zpkg/seed1-tools-sources:<tag>` | M6, not published yet: the seven upstream tarballs of the build tools added to seed1, with their signatures, keys and pin list |
+| `ghcr.io/go-zpkg/seed0:lb-<commit>-tools-<rev>` | M6, not published yet: the x86_64 seed1 image plus those tools, as the root of the image |
 
-`<rev>` is `SEED1_REV` in the workflows (`r2`): a change to `seed1/*.sh` that
-changes an image bumps it, because a published tag is never moved nor deleted.
+`<rev>` is `SEED1_REV` in the workflows (`r2`), and `TOOLS_REV` (`r1`) for the
+`-tools-` image: a change to `seed1/*.sh` that changes an image bumps its
+revision, because a published tag is never moved nor deleted.
 The images of the first revision have tags without it (`lb-<commit>-seed1`, ...)
 and stay published; the digests in this file and in DESIGN.md are theirs unless
 a revision is named.
@@ -195,13 +202,16 @@ seed2 == seed3): a publish appends its statement and keeps those already there
 ### seed1-packages (M6)
 
 The seed1 image is one layer, which a package builder cannot use as a root: zpkb
-takes signed zpkg artifacts. The manual workflow `seed1-packages.yml` (input
-`seed1-digest`, environment `seed-publish`, main only) therefore repackages it:
+takes signed zpkg artifacts. The manual workflow `seed1-packages.yml` (inputs
+`image`, `seed1` or `tools`, and `image-digest`, the manifest digest of that
+image; environment `seed-publish`, main only) therefore repackages it. `tools` is
+the seed1 image plus the build tools it lacks (next section):
 
 - `seedtool image pack1` pulls the image (signature verified under the pinned key,
   manifest digest checked against `--expect-digest`), streams the layer and cuts it
   into one tarball per project (`<project>/v<version>.tar.gz`, 26 projects: gcc,
-  binutils, glibc, linux-headers, coreutils, perl, python, ...). Every file must
+  binutils, glibc, linux-headers, coreutils, perl, python, ...; 31 with
+  `--table tools`, the rules for the `tools` image). Every file must
   belong to a rule; a file no rule claims fails the run (`--unclaimed-out` lists
   them). Inside the tarball every path starts with `<project>/v<version>/`, the
   layout the zpkg installer extracts. The image's `/usr` prefix is removed where
@@ -235,8 +245,10 @@ takes signed zpkg artifacts. The manual workflow `seed1-packages.yml` (input
   which no linker needs. The run prints how many entries it left out.
 - `seedtool image publish-packs` publishes each tarball with `zpkb publish`,
   signed with the go-zpkg key, into `oci://ghcr.io/go-zpkg/seed1-packages`, and
-  writes `seed.lock`: the registry, the trusted public key, the seed1 image
-  digest the tarballs were cut from, and the digest of every artifact. The lock
+  writes `seed.lock`: the registry, the trusted public key, the digest of the
+  image the tarballs were cut from, and the digest of every artifact. Publishing
+  the same bytes again under an existing tag is accepted; different bytes are
+  refused. The lock
   is validated before anything is published. After each publish the digest is read
   back from the registry and compared with the tarball's; a difference stops the
   run and no lock is written. The lock is uploaded as a workflow artifact.
@@ -248,6 +260,46 @@ digest are in the lock and its signature verifies under the locked key, so a
 mirror may serve the same artifacts from another registry. A third party may run the workflow on its own
 seed1 and commit its own lock (own digests); signing with its own key also means
 building `seedtool` with that key pinned, since `publish-packs` refuses any other.
+
+### seed1-tools (M6)
+
+zpkb gives every recipe a base set of build tools, and seed1 does not have all of
+it. `seed1/tools.sh` builds the missing ones on top of the x86_64 seed1 image,
+with seed1's own gcc, under `/usr`:
+
+| Tool | Version | In seed1 | Source verified by |
+| --- | --- | --- | --- |
+| autoconf | 2.73 | absent | OpenPGP signature |
+| automake | 1.20 | absent | OpenPGP signature |
+| libtool | 2.6.2 | absent | OpenPGP signature |
+| help2man | 1.49.3 | absent | OpenPGP signature |
+| pkg-config | 0.29.2 | absent | OpenPGP signature |
+| texinfo | 7.3 | 7.2, replaced | OpenPGP signature |
+| perl | 5.44.0 | 5.42.0, replaced | Sigstore bundle |
+
+perl is replaced because zpkb requires 5.44: the go-zpkg packages of texinfo,
+help2man and gettext carry compiled perl modules, which load only in the perl
+series they were built for. Both Sigstore bundles of this perl release sign the
+`.tar.gz`, even the one named after the `.tar.xz`, so the `.tar.gz` is used.
+
+`seed1/tools-sources.txt` pins each tarball by sha256 and each signer by
+fingerprint, or for perl by Sigstore issuer and identity; `seed1/tools-keys`
+holds the keys and the Sigstore trusted root. The list, the keys and the source
+image are separate from seed1's, so the published seed1 images stay as they are.
+`toolsrc` handles them and never signs or pushes:
+
+    go run ./cmd/toolsrc fetch --dir <new directory>
+    go run ./cmd/toolsrc verify --dir <directory>
+
+`fetch` downloads from the upstreams and verifies; `verify` does the same checks
+offline; `keys` fetches each signer key again from two hosts; `pull` takes the
+published sources and verifies them again.
+
+The manual workflow `seed1-tools.yml` (input `seed1-digest`, main only) publishes
+the sources if their tag is absent, builds the tools with no network, publishes
+the signed image with its provenance, then builds it a second time in the `repro`
+job and compares. It has not run yet. Two builds on one machine gave the same
+files and metadata (modification times were not compared).
 
 ### seed2, seed3 and the fixed point (M4)
 
@@ -418,7 +470,8 @@ RWThxRI20GKw0BWqZHXpqJ/Wo2nX8ntSLIrXIFwK/FKm9F/vSE6Bl+mU
 layout: the Ed25519 signature is in the `dev.cosignproject.cosign/signature`
 annotation of the `sha256-<digest>.sig` image, over the payload layer. The
 attestation (`.att`, on every stage tagged in the `seed0` package; the
-`seed0-sources`, `seed0-lb` and `seed1-sources` images carry a signature only)
+`seed0-sources`, `seed0-lb`, `seed1-sources` and `seed1-tools-sources` images
+carry a signature only)
 holds one DSSE envelope per layer, each
 signed over `DSSEv1 <len(type)> <type> <len(body)> <body>`. Verify each layer on
 its own and ignore one that fails: publishing carries existing layers over
@@ -471,7 +524,9 @@ credential. The 26 packages of `seed1-packages` (published by run 52146395232)
 were installed the same day with no credential, each digest equal to the one in
 `seed.lock`. ghcr.io has no REST endpoint to make a package public. A package
 created by a first push may start private; setting it public is a one-time action
-in the organisation's package settings, to check again for each new package.
+in the organisation's package settings, to check again for each new package:
+`seed1-tools-sources`, and the five projects the `tools` image adds to
+`seed1-packages`, will be new ones.
 
 ## Corresponding source
 
