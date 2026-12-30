@@ -548,7 +548,7 @@ func VerifySources(p *Pins, keys openpgp.EntityList, dir, mirrorDir string) erro
 		return err
 	}
 	if !bytes.Equal(got, p.Raw) {
-		return errors.New("PINS in the artifact differ from seed1/sources.txt: bump the artifact tag with the pins")
+		return errors.New("PINS in the artifact differ from the committed pins: bump the artifact tag with the pins")
 	}
 	for _, s := range p.Srcs {
 		sig, err := os.ReadFile(filepath.Join(dir, s.SigName()))
