@@ -66,9 +66,11 @@ func TestParseSigstoreLineRefuses(t *testing.T) {
 		{"a signature's name", set(1, "x.sig"), "reserved"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			_, err := ParsePins(strings.NewReader(sigstoreLine(c.edit)))
-			wantErr(t, err, c.want)
-			wantErr(t, err, "line 1")
+			noCrash(t, func() {
+				_, err := ParsePins(strings.NewReader(sigstoreLine(c.edit)))
+				wantErr(t, err, c.want)
+				wantErr(t, err, "line 1")
+			})
 		})
 	}
 	t.Run("twice", func(t *testing.T) {
@@ -159,12 +161,16 @@ func TestFetchAndVerifySigstoreSource(t *testing.T) {
 func TestSigstoreSourceWithoutVerifier(t *testing.T) {
 	f, _ := sigstoreFixture(t)
 	const want = "does not verify sigstore bundles"
-	wantErr(t, FetchSources(f.pins, f.keys, filepath.Join(t.TempDir(), "out"), f.mirror, f.srv.Client()), want)
+	noCrash(t, func() {
+		wantErr(t, FetchSources(f.pins, f.keys, filepath.Join(t.TempDir(), "out"), f.mirror, f.srv.Client()), want)
+	})
 
 	f.pins.UseKeyless(func([]byte, string, string, string) error { return nil })
 	out := fetched(t, f)
 	f.pins.UseKeyless(nil)
-	wantErr(t, VerifySources(f.pins, f.keys, out, f.mirror), want)
+	noCrash(t, func() {
+		wantErr(t, VerifySources(f.pins, f.keys, out, f.mirror), want)
+	})
 }
 
 // The verifier sees only files that match the pinned checksum.
