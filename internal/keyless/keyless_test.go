@@ -9,6 +9,9 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/sigstore/sigstore-go/pkg/root"
+	"github.com/sigstore/sigstore-go/pkg/verify"
 )
 
 const (
@@ -128,16 +131,37 @@ func without(t *testing.T, doc []byte, path ...string) []byte {
 	return out
 }
 
-func TestImpossible(t *testing.T) {
-	if impossible(7, nil) != 7 {
-		t.Fatal("the value is lost")
-	}
-	defer func() {
-		if r := recover(); r == nil {
-			t.Fatal("an error went through")
+// The value that comes with the error is a good one: a verifier that drops the
+// error would accept the bundle, and not merely crash.
+func TestVerifyKeylessRefusesWhenItCannotBeSetUp(t *testing.T) {
+	trusted := readFixture(t, "../../seed1/tools-keys/sigstore-trusted-root.json")
+	good := readFixture(t, "testdata/sigstore/perl.tar.gz.sigstore.json")
+	san := bundleSAN(t, good)
+	boom := errors.New("boom")
+	check := func(t *testing.T) {
+		t.Helper()
+		if err := VerifyKeyless(trusted, good, perlGzSHA256, perlIssuer, san); !errors.Is(err, boom) {
+			t.Fatalf("got %v, want the error of the set-up", err)
 		}
-	}()
-	impossible(0, errors.New("boom"))
+	}
+	t.Run("verifier", func(t *testing.T) {
+		real := newVerifier
+		defer func() { newVerifier = real }()
+		newVerifier = func(tm root.TrustedMaterial, o ...verify.VerifierOption) (*verify.Verifier, error) {
+			v, err := real(tm, o...)
+			return v, errors.Join(err, boom)
+		}
+		check(t)
+	})
+	t.Run("identity", func(t *testing.T) {
+		real := newIdentity
+		defer func() { newIdentity = real }()
+		newIdentity = func(issuer, issuerRE, san, sanRE string) (verify.CertificateIdentity, error) {
+			id, err := real(issuer, issuerRE, san, sanRE)
+			return id, errors.Join(err, boom)
+		}
+		check(t)
+	})
 }
 
 func TestVerifyKeylessRefuses(t *testing.T) {

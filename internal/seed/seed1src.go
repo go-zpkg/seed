@@ -144,6 +144,18 @@ func ParsePins(r io.Reader) (*Pins, error) {
 			continue
 		}
 		fail := func(e error) error { return fmt.Errorf("line %d: %w", n, e) }
+		if f[0] == "sigstore" {
+			s, err := parseSigstore(f)
+			if err != nil {
+				return nil, fail(err)
+			}
+			if names[s.Name] {
+				return nil, fail(fmt.Errorf("source %s twice", s.Name))
+			}
+			names[s.Name] = true
+			p.Srcs = append(p.Srcs, s)
+			continue
+		}
 		switch f[0] {
 		case "key":
 			if len(f) != 4 {
@@ -188,16 +200,6 @@ func ParsePins(r io.Reader) (*Pins, error) {
 			}
 			if s.Name == pinsName || strings.HasSuffix(s.Name, ".sig") {
 				return nil, fail(fmt.Errorf("name %q is reserved", s.Name))
-			}
-			if names[s.Name] {
-				return nil, fail(fmt.Errorf("source %s twice", s.Name))
-			}
-			names[s.Name] = true
-			p.Srcs = append(p.Srcs, s)
-		case "sigstore":
-			s, err := parseSigstore(f)
-			if err != nil {
-				return nil, fail(err)
 			}
 			if names[s.Name] {
 				return nil, fail(fmt.Errorf("source %s twice", s.Name))
