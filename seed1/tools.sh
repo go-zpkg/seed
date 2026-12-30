@@ -73,18 +73,25 @@ prepare() {
 
 # remove: the files of the perl and the texinfo that are replaced. A file the new
 # version no longer installs would otherwise stay and be packed with it. Each name
-# must exist: a name that does not is a list out of step with seed1.
+# must exist: a name that does not is a list out of step with seed1. The search at
+# the end catches the opposite, a directory of theirs that the list forgets.
 remove() {
-	local f
-	for f in corelist cpan enc2xs h2ph h2xs instmodsh json_pp libnetcfg perl \
+	local f left
+	for f in corelist cpan enc2xs encguess h2ph h2xs instmodsh json_pp libnetcfg perl \
 		perl5.42.0 perlbug perldoc perlivp perlthanks piconv pl2pm pod2html \
 		pod2man pod2text pod2usage podchecker prove ptar ptardiff ptargrep \
 		shasum splain streamzip xsubpp zipdetails \
-		makeinfo pdftexi2dvi pod2texi texi2any texi2dvi texi2pdf texindex; do
+		install-info makeinfo pdftexi2dvi pod2texi texi2any texi2dvi texi2pdf \
+		texindex; do
 		rm "/usr/bin/$f"
 	done
-	rm -r /usr/lib/perl5 /usr/share/texinfo
-	rm -rf /usr/lib/texinfo
+	rm -r /usr/lib/perl5 /usr/lib/texi2any /usr/share/texi2any /usr/share/texinfo
+	left=$(find /usr/bin /usr/lib /usr/libexec /usr/share -maxdepth 1 \
+		\( -name '*perl*' -o -name '*texi*' \))
+	if [ -n "$left" ]; then
+		printf 'tools.sh: left of the replaced perl and texinfo:\n%s\n' "$left" >&2
+		return 1
+	fi
 }
 
 # perl_: the recipe of native.sh, where each switch is explained.
@@ -217,12 +224,12 @@ sanity() {
 	set -o pipefail
 	rm -rf "$N/t"
 	perl -e 'print "$^V\n"' | grep -Fx v5.44.0
-	autoconf --version | grep -F 2.73
-	automake --version | grep -F 1.20
-	libtoolize --version | grep -F 2.6.2
-	help2man --version | grep -F 1.49.3
+	autoconf --version | grep -Fx 'autoconf (GNU Autoconf) 2.73'
+	automake --version | grep -Fx 'automake (GNU automake) 1.20'
+	libtoolize --version | grep -Fx 'libtoolize (GNU libtool) 2.6.2'
+	help2man --version | grep -Fx 'GNU help2man 1.49.3'
 	pkg-config --version | grep -Fx 0.29.2
-	TEXINFO_XS=required makeinfo --version | grep -F 7.3
+	TEXINFO_XS=required makeinfo --version | grep -Fx 'texi2any (GNU texinfo) 7.3'
 
 	mkdir -p "$N/t/m4"
 	cd "$N/t"
@@ -266,7 +273,8 @@ EOF
 	cd /
 }
 
-# owned: what each tool has under the prefix, as the packer will cut it.
+# owned: the files of each tool that the checks below run or read. Not all that the
+# packer gives it: perl's and texinfo's other commands, for example, are left out.
 owned() {
 	case $1 in
 	perl) echo bin/perl lib/perl5 ;;
@@ -279,8 +287,8 @@ owned() {
 	esac
 }
 
-# relocated: the same checks with each tool in a directory of its own and nothing of
-# them left in /usr, so that no tool can pass by finding the copy there. A failure
+# relocated: the same checks with those files of each tool in a directory of its own
+# and gone from /usr, so that no tool can pass by finding the copy there. A failure
 # ends the script, and the image is not published.
 relocated() {
 	local tools="perl texinfo autoconf automake libtool help2man pkg-config" t f m=$N/moved p=
