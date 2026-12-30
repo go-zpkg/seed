@@ -152,6 +152,20 @@ func TestPredicateSeed1Stage(t *testing.T) {
 			t.Errorf("%s: incomplete inputs accepted", n)
 		}
 	}
+	// The tools build reads another image, and the predicate names that one.
+	tools := good()
+	tools.Pass = "tools"
+	tools.Sources1Ref = "ghcr.io/go-zpkg/seed1-tools-sources@sha256:" + sum
+	if p, err = Predicate(tools); err != nil {
+		t.Fatal(err)
+	}
+	b.Reset()
+	if err := WriteJSON(&b, p); err != nil {
+		t.Fatal(err)
+	}
+	if s := b.String(); !strings.Contains(s, `"name": "seed1-tools-sources"`) || strings.Contains(s, `"seed1-sources"`) {
+		t.Errorf("the tools predicate does not name seed1-tools-sources alone:\n%s", s)
+	}
 	// A live-bootstrap pass may also record them, and keeps its default command.
 	in := goodInputs()
 	in.WorkflowCommit = c40

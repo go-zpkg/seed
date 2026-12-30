@@ -23,6 +23,7 @@ func TestWorkflowTagsCarryTheRevision(t *testing.T) {
 		"workflows/seed1.yml":                     "-${{ env.SEED1_REV }}",
 		"workflows/seed2.yml":                     "-${{ env.SEED1_REV }}",
 		"workflows/aarch64.yml":                   "-${{ env.SEED1_REV }}",
+		"workflows/seed1-tools.yml":               "-${{ env.SEED1_REV }}",
 		"workflows/seed1-packages.yml":            `-${SEED1_REV}"`,
 		"actions/native-aarch64-build/action.yml": "-${{ inputs.seed1-rev }}",
 	}
@@ -84,6 +85,52 @@ func TestWorkflowTagsCarryTheRevision(t *testing.T) {
 	for f := range ends {
 		if !seen[f] {
 			t.Errorf("%s: no revised tag found", f)
+		}
+	}
+}
+
+// The tools image has its own revision: the workflow that builds it and the one
+// that repackages it name the same, and every tag carries it.
+func TestWorkflowToolsTagsCarryTheRevision(t *testing.T) {
+	revLine := regexp.MustCompile(`(?m)^  TOOLS_REV: (r[0-9]+)$`)
+	tag := regexp.MustCompile(`/seed0:lb-(?:\$\{\{ env\.LB_COMMIT \}\}|\$\{LB_COMMIT\})-tools(\S*(?: \S+ \}\}\S*)?)`)
+	ends := map[string]string{
+		"seed1-tools.yml":    "-${{ env.TOOLS_REV }}",
+		"seed1-packages.yml": `-${TOOLS_REV}"`,
+	}
+	files, err := filepath.Glob(filepath.Join("..", "..", ".github", "workflows", "*.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev, seen := "", map[string]bool{}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := filepath.Base(f)
+		revs := revLine.FindAllSubmatch(b, -1)
+		if ends[name] != "" && len(revs) != 1 {
+			t.Errorf("%s: TOOLS_REV is defined %d times, want once", name, len(revs))
+		}
+		for _, m := range revs {
+			if rev == "" {
+				rev = string(m[1])
+			}
+			if string(m[1]) != rev {
+				t.Errorf("%s: TOOLS_REV is %s, another workflow says %s", name, m[1], rev)
+			}
+		}
+		for _, m := range tag.FindAllSubmatch(b, -1) {
+			seen[name] = true
+			if want := ends[name]; want == "" || string(m[1]) != want {
+				t.Errorf("%s: %s: the tag must end with %q", name, m[0], want)
+			}
+		}
+	}
+	for f := range ends {
+		if !seen[f] {
+			t.Errorf("%s: no tools tag found", f)
 		}
 	}
 }

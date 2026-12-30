@@ -1,0 +1,276 @@
+name: seed1-tools
+
+# seed1-tools: the seed1 root plus the build tools zpkb stages for every recipe
+# and seed1 lacks (autoconf, automake, libtool, help2man, pkg-config), with perl
+# and texinfo replaced by the versions zpkb asks for.
+#
+#   sources  ghcr.io/go-zpkg/seed1-tools-sources:<tag>
+#            the upstream tarballs of seed1/tools-sources.txt, each checked
+#            against its upstream signature (OpenPGP under a key pinned by
+#            fingerprint, or sigstore for perl) by cmd/toolsrc.
+#   tools    ghcr.io/go-zpkg/seed0:lb-<commit>-tools-<rev>
+#            the published seed1 image, by digest, plus what seed1/tools.sh
+#            builds in it under bwrap with no network.
+#   repro    the same build again, compared with the published image.
+#
+# seed1-packages.yml then cuts the image into packages (image: tools).
+#
+# Manual only: a publish is a decision, not a side effect of a push.
+
+on:
+  workflow_dispatch:
+    inputs:
+      seed1-digest:
+        description: "the manifest digest (sha256:...) of the seed1 image (ghcr.io/go-zpkg/seed0:lb-<commit>-seed1-<rev>) to build on"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: seed1-tools-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  LB_COMMIT: 390b0f2633f1fbcf0da8120fae580df6ab81e178
+  # The revision of the seed1 images (the same as in seed1.yml, see there).
+  SEED1_REV: r2
+  # Bumped, in the same PR, with any change to seed1/tools-sources.txt: tags are
+  # immutable, so a changed pin list needs a new tag.
+  TOOLS_SOURCES_TAG: t1
+  # The revision of the tools image. Bumped, in the same PR and in
+  # seed1-packages.yml, with SEED1_REV, TOOLS_SOURCES_TAG or any change to
+  # seed1/tools.sh that changes the image.
+  TOOLS_REV: r1
+
+jobs:
+  sources:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: seed-publish
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+      id-token: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/lb-setup
+        with:
+          lb-commit: ${{ env.LB_COMMIT }}
+          signing-key: ${{ secrets.ZPKG_SIGNING_KEY }}
+          oci-password: ${{ secrets.GITHUB_TOKEN }}
+      - name: build toolsrc
+        run: go build -o "$RUNNER_TEMP/toolsrc" ./cmd/toolsrc
+      - name: pull the published sources, if there are any
+        id: pull
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/toolsrc" pull
+          --ref ghcr.io/go-zpkg/seed1-tools-sources:${{ env.TOOLS_SOURCES_TAG }}
+          --dir "$RUNNER_TEMP/tools-sources"
+          --status-out "$GITHUB_OUTPUT"
+      - name: fetch and verify the upstream tarballs (first run of this tag only)
+        if: steps.pull.outputs.sources == 'absent'
+        run: '"$RUNNER_TEMP/toolsrc" fetch --dir "$RUNNER_TEMP/tools-sources"'
+      - name: publish the sources (first run of this tag only)
+        if: steps.pull.outputs.sources == 'absent'
+        env:
+          SIGNING_KEY: ${{ secrets.ZPKG_SIGNING_KEY }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" publish
+          --ref ghcr.io/go-zpkg/seed1-tools-sources:${{ env.TOOLS_SOURCES_TAG }}
+          --dir "$RUNNER_TEMP/tools-sources" --no-overwrite
+          --digest-out "$GITHUB_STEP_SUMMARY"
+
+  tools:
+    needs: sources
+    runs-on: ubuntu-24.04
+    # Measured on a 32-core host (offload): 200 and 221 s. The cross build of
+    # seed1.yml took up to 3.2x that host's time on the 4-core runner.
+    timeout-minutes: 60
+    environment: seed-publish
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+      id-token: none
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/lb-setup
+        with:
+          lb-commit: ${{ env.LB_COMMIT }}
+          signing-key: ${{ secrets.ZPKG_SIGNING_KEY }}
+          oci-password: ${{ secrets.GITHUB_TOKEN }}
+      - name: build toolsrc
+        run: go build -o "$RUNNER_TEMP/toolsrc" ./cmd/toolsrc
+      - name: pull the seed1 image, by the digest given
+        env:
+          SEED1_DIGEST: ${{ inputs.seed1-digest }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          test -n "$SEED1_DIGEST" &&
+          "$RUNNER_TEMP/seedtool" image pull
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed1-${{ env.SEED1_REV }}
+          --expect-digest "$SEED1_DIGEST"
+          --dir "$RUNNER_TEMP/root"
+          --ref-out "$RUNNER_TEMP/base.ref"
+      - name: pull the published sources and verify them again (never upstream)
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/toolsrc" pull
+          --ref ghcr.io/go-zpkg/seed1-tools-sources:${{ env.TOOLS_SOURCES_TAG }}
+          --dir "$RUNNER_TEMP/tools-sources"
+          --ref-out "$RUNNER_TEMP/sources.ref" &&
+          test -s "$RUNNER_TEMP/sources.ref"
+      - name: pull the published distfile mirror (the provenance names it)
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" mirror pull --require
+          --ref ghcr.io/go-zpkg/seed0-sources:lb-${{ env.LB_COMMIT }}
+          --lb-dir live-bootstrap --mirror-dir "$RUNNER_TEMP/mirror"
+          --ref-out "$RUNNER_TEMP/mirror.ref"
+      - name: mount points in the root
+        # On the host, inside a pulled tree: an `in` it already holds could lead
+        # the writes elsewhere.
+        shell: bash
+        run: |
+          in="$RUNNER_TEMP/root/in"
+          if test -e "$in" || test -L "$in"; then
+            echo "::error::the pulled root already holds /in"
+            exit 1
+          fi
+          mkdir -p "$in/mirror"
+          touch "$in/tools.sh"
+      - name: the build tools, native, offline, under bwrap
+        run: >
+          bwrap --bind "$RUNNER_TEMP/root" /
+          --ro-bind "$RUNNER_TEMP/tools-sources" /in/mirror
+          --ro-bind seed1/tools.sh /in/tools.sh
+          --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0
+          --clearenv --setenv HOME /root --setenv JOBS "$(nproc)"
+          /usr/bin/bash /in/tools.sh
+      - name: leave the root only
+        run: rm -rf "$RUNNER_TEMP/root/in"
+      - name: write the provenance predicate
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: >
+          "$RUNNER_TEMP/seedtool" provenance
+          --lb-dir live-bootstrap --lb-commit ${{ env.LB_COMMIT }}
+          --submodule-status "$RUNNER_TEMP/submodules.txt"
+          --mirror-dir "$RUNNER_TEMP/mirror"
+          --mirror-ref-file "$RUNNER_TEMP/mirror.ref"
+          --base-ref-file "$RUNNER_TEMP/base.ref"
+          --sources1-ref-file "$RUNNER_TEMP/sources.ref"
+          --pass tools --cores "$(nproc)"
+          --command "bwrap --bind <seed1> / --ro-bind <seed1-tools-sources> /in/mirror --ro-bind seed1/tools.sh /in/tools.sh --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0 --clearenv --setenv HOME /root --setenv JOBS $(nproc) /usr/bin/bash /in/tools.sh"
+          --workflow-commit "${{ github.sha }}"
+          --run-url "$RUN_URL"
+          --workflow-ref "$WORKFLOW_REF"
+          --runner-image "ubuntu-24.04 ${ImageVersion}"
+          --out "$RUNNER_TEMP/predicate.json"
+      - name: publish the tools image
+        id: publish
+        env:
+          SIGNING_KEY: ${{ secrets.ZPKG_SIGNING_KEY }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/seedtool" publish
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-tools-${{ env.TOOLS_REV }}
+          --no-replace
+          --dir "$RUNNER_TEMP/root"
+          --predicate "$RUNNER_TEMP/predicate.json"
+          --digest-out "$GITHUB_OUTPUT"
+
+  repro:
+    needs: tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: read
+      id-token: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/lb-setup
+        with:
+          lb-commit: ${{ env.LB_COMMIT }}
+          signing-key: ""
+          oci-password: ${{ secrets.GITHUB_TOKEN }}
+      - name: build toolsrc
+        run: go build -o "$RUNNER_TEMP/toolsrc" ./cmd/toolsrc
+      - name: pull the seed1 image, by the digest given
+        env:
+          SEED1_DIGEST: ${{ inputs.seed1-digest }}
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          test -n "$SEED1_DIGEST" &&
+          "$RUNNER_TEMP/seedtool" image pull
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-seed1-${{ env.SEED1_REV }}
+          --expect-digest "$SEED1_DIGEST"
+          --dir "$RUNNER_TEMP/root"
+      - name: pull the published sources and verify them again (never upstream)
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          "$RUNNER_TEMP/toolsrc" pull
+          --ref ghcr.io/go-zpkg/seed1-tools-sources:${{ env.TOOLS_SOURCES_TAG }}
+          --dir "$RUNNER_TEMP/tools-sources"
+          --ref-out "$RUNNER_TEMP/sources.ref" &&
+          test -s "$RUNNER_TEMP/sources.ref"
+      - name: mount points in the root
+        # Same refusal as in the publishing job.
+        shell: bash
+        run: |
+          in="$RUNNER_TEMP/root/in"
+          if test -e "$in" || test -L "$in"; then
+            echo "::error::the pulled root already holds /in"
+            exit 1
+          fi
+          mkdir -p "$in/mirror"
+          touch "$in/tools.sh"
+      - name: the build tools, native, offline, under bwrap
+        run: >
+          bwrap --bind "$RUNNER_TEMP/root" /
+          --ro-bind "$RUNNER_TEMP/tools-sources" /in/mirror
+          --ro-bind seed1/tools.sh /in/tools.sh
+          --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0
+          --clearenv --setenv HOME /root --setenv JOBS "$(nproc)"
+          /usr/bin/bash /in/tools.sh
+      - name: leave the root only, as the publishing job does
+        run: rm -rf "$RUNNER_TEMP/root/in"
+      - name: compare with the published tools image
+        env:
+          OCI_USERNAME: ${{ github.actor }}
+          OCI_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+          PUBLISHED: ${{ needs.tools.outputs.digest }}
+        run: >
+          test -n "$PUBLISHED" &&
+          "$RUNNER_TEMP/seedtool" verify-repro
+          --ref ghcr.io/go-zpkg/seed0:lb-${{ env.LB_COMMIT }}-tools-${{ env.TOOLS_REV }}
+          --expect-digest "$PUBLISHED"
+          --dir "$RUNNER_TEMP/root"
