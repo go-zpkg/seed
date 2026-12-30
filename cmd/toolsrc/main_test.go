@@ -104,14 +104,21 @@ func (f fix) args(sub string, more ...string) []string {
 	return append([]string{sub, "--pins", f.pins, "--keys", f.keys, "--mirror-dir", f.mirror}, more...)
 }
 
-func runPinned(t *testing.T, pin string, args ...string) (string, error) {
+// runPinned runs the command. A crash fails the test: bad input must come back
+// as an error.
+func runPinned(t *testing.T, pin string, args ...string) (printed string, err error) {
 	t.Helper()
+	defer func() {
+		if r := recover(); r != nil {
+			t.Errorf("%v: panic instead of an error: %v", args, r)
+		}
+	}()
 	c := rootCmd(func(string) string { return "" }, pin)
 	var out bytes.Buffer
 	c.SetArgs(args)
 	c.SetOut(&out)
 	c.SetErr(&out)
-	err := c.Execute()
+	err = c.Execute()
 	return out.String(), err
 }
 
