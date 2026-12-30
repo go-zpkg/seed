@@ -182,6 +182,12 @@ func TestVerifyKeylessRefuses(t *testing.T) {
 		{"root is not JSON", []byte("x"), good, perlGzSHA256, perlIssuer, san, "sigstore trusted root: "},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			// Bad input is refused with an error, never by a crash.
+			defer func() {
+				if r := recover(); r != nil {
+					t.Errorf("panic instead of an error: %v", r)
+				}
+			}()
 			err := VerifyKeyless(c.root, c.bundle, c.digest, c.issuer, c.identity)
 			if err == nil {
 				t.Fatal("accepted")
