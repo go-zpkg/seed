@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -104,6 +105,41 @@ func TestVerifyKeylessRefusesAttestation(t *testing.T) {
 	}
 }
 
+// without returns the JSON object doc with the member at path taken out.
+func without(t *testing.T, doc []byte, path ...string) []byte {
+	t.Helper()
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(doc, &m); err != nil {
+		t.Fatal(err)
+	}
+	inner, ok := m[path[0]]
+	if !ok {
+		t.Fatalf("no %s in the fixture", path[0])
+	}
+	if len(path) == 1 {
+		delete(m, path[0])
+	} else {
+		m[path[0]] = without(t, inner, path[1:]...)
+	}
+	out, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestImpossible(t *testing.T) {
+	if impossible(7, nil) != 7 {
+		t.Fatal("the value is lost")
+	}
+	defer func() {
+		if r := recover(); r == nil {
+			t.Fatal("an error went through")
+		}
+	}()
+	impossible(0, errors.New("boom"))
+}
+
 func TestVerifyKeylessRefuses(t *testing.T) {
 	root := readFixture(t, "../../seed1/tools-keys/sigstore-trusted-root.json")
 	good := readFixture(t, "testdata/sigstore/perl.tar.gz.sigstore.json")
@@ -138,8 +174,12 @@ func TestVerifyKeylessRefuses(t *testing.T) {
 		{"short digest", root, good, perlGzSHA256[:62], perlIssuer, san, "64 hex digits"},
 		{"digest not hex", root, good, strings.Repeat("z", 64), perlIssuer, san, "64 hex digits"},
 		{"forged signature", root, forged, perlGzSHA256, perlIssuer, san, "sigstore bundle"},
-		{"empty bundle", root, []byte("{}"), perlGzSHA256, perlIssuer, san, "sigstore bundle"},
-		{"empty root", []byte("{}"), good, perlGzSHA256, perlIssuer, san, "sigstore"},
+		// Each says which step refused: a later one would refuse these too.
+		{"empty bundle", root, []byte("{}"), perlGzSHA256, perlIssuer, san, "sigstore bundle: error getting bundle version"},
+		{"no signature", root, without(t, good, "messageSignature"), perlGzSHA256, perlIssuer, san, "missing bundle content"},
+		{"no digest in the signature", root, without(t, good, "messageSignature", "messageDigest"), perlGzSHA256, perlIssuer, san, "sigstore bundle: validation error: missing verification material"},
+		{"empty root", []byte("{}"), good, perlGzSHA256, perlIssuer, san, "sigstore trusted root: unsupported TrustedRoot media type"},
+		{"root is not JSON", []byte("x"), good, perlGzSHA256, perlIssuer, san, "sigstore trusted root: "},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			err := VerifyKeyless(c.root, c.bundle, c.digest, c.issuer, c.identity)

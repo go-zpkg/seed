@@ -12,6 +12,16 @@ import (
 	"github.com/sigstore/sigstore-go/pkg/verify"
 )
 
+// impossible unwraps a value whose error the arguments rule out. A failure there
+// is a bug in this program, not a bundle to refuse, so it stops loudly: nothing
+// is ever accepted because of it.
+func impossible[T any](v T, err error) T {
+	if err != nil {
+		panic("keyless: impossible error: " + err.Error())
+	}
+	return v
+}
+
 // VerifyKeyless checks that bundleJSON is a Sigstore bundle in which identity,
 // as vouched for by the OIDC provider issuer, signed the file whose sha256 is
 // digest. It works offline: rootJSON is the trusted root (Fulcio, the CT log
@@ -44,17 +54,12 @@ func VerifyKeyless(rootJSON, bundleJSON []byte, digest, issuer, identity string)
 	if sc.MessageSignatureContent() == nil {
 		return errors.New("sigstore bundle: an attestation, not a signature of the file")
 	}
-	v, err := verify.NewVerifier(tr,
+	// The options are constants, and the two names are known not to be empty.
+	v := impossible(verify.NewVerifier(tr,
 		verify.WithSignedCertificateTimestamps(1),
 		verify.WithTransparencyLog(1),
-		verify.WithObserverTimestamps(1))
-	if err != nil {
-		return err
-	}
-	id, err := verify.NewShortCertificateIdentity(issuer, "", identity, "")
-	if err != nil {
-		return err
-	}
+		verify.WithObserverTimestamps(1)))
+	id := impossible(verify.NewShortCertificateIdentity(issuer, "", identity, ""))
 	if _, err := v.Verify(&b, verify.NewPolicy(
 		verify.WithArtifactDigest("sha256", sum),
 		verify.WithCertificateIdentity(id))); err != nil {

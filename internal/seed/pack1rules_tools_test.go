@@ -116,6 +116,7 @@ func TestToolsRulesOwners(t *testing.T) {
 		"share/autoconf/autoconf/c.m4":             "gnu.org/autoconf",
 		"share/libtool/build-aux/ltmain.sh":        "gnu.org/libtool",
 		"lib/libltdl.so.7.3.6":                     "gnu.org/libtool",
+		"bin/libtool-next-version":                 "gnu.org/libtool",
 		"lib/libltdl.a":                            "gnu.org/libtool",
 		"lib/libltdl.la":                           "drop",
 		"lib/libdl.so.2":                           "gnu.org/glibc",

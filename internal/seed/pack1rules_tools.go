@@ -35,7 +35,7 @@ var toolsAdded = []Pack1Rule{
 			"share/aclocal/ltoptions.m4", "share/aclocal/ltsugar.m4",
 			"share/aclocal/ltversion.m4", "share/aclocal/lt~obsolete.m4",
 		},
-		Globs: []string{"bin/libtool", "bin/libtoolize", "lib/libltdl.*"}},
+		Globs: []string{"bin/libtool", "bin/libtoolize", "bin/libtool-next-version", "lib/libltdl.*"}},
 	{Project: "gnu.org/help2man", Version: "1.49.3", Globs: []string{"bin/help2man"}},
 	{Project: "freedesktop.org/pkg-config", Version: "0.29.2",
 		Prefixes: []string{"share/aclocal/pkg.m4"},
