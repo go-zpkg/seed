@@ -224,6 +224,15 @@ func TestReadELFRefusesWhatTheLoaderCannotRead(t *testing.T) {
 	}
 }
 
+// The header is long enough and names few segments, so only debug/elf objects.
+func TestReadELFRefusesAnUnknownClass(t *testing.T) {
+	file := []byte(loadable{needed: []string{"libx.so"}}.String())
+	file[elf.EI_CLASS] = 9
+	if err := readOne(t, bytes.NewReader(file)); err == nil || !strings.Contains(err.Error(), "unknown ELF class") {
+		t.Errorf("an unknown class: %v", err)
+	}
+}
+
 func TestReadELFAcceptsTheLimits(t *testing.T) {
 	long := strings.Repeat("l", maxSoname)
 	for name, f := range map[string]loadable{
