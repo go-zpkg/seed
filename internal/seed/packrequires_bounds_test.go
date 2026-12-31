@@ -265,7 +265,9 @@ func big32(name string) []byte {
 	be := binary.BigEndian
 	const strs = ehsize + 2*phsize
 	text := append([]byte{0}, name+"\x00"...)
-	dyn := []elf.Dyn32{{Tag: int32(elf.DT_NEEDED), Val: 1}, {Tag: int32(elf.DT_STRTAB), Val: strs}, {Tag: int32(elf.DT_NULL)}}
+	// Two null entries: a reader that takes 64-bit words then finds a wrong
+	// answer in the table, rather than running off its end.
+	dyn := []elf.Dyn32{{Tag: int32(elf.DT_NEEDED), Val: 1}, {Tag: int32(elf.DT_STRTAB), Val: strs}, {Tag: int32(elf.DT_NULL)}, {Tag: int32(elf.DT_NULL)}}
 	at := uint32(strs + len(text))
 	size := uint32(8 * len(dyn))
 	h := elf.Header32{
