@@ -100,12 +100,17 @@ func (l *PackLock) Validate() error {
 	return l.checkRequires()
 }
 
-// checkRequires refuses what the reader of go-zpkg/artifact refuses, so that a
-// lock is never published that no consumer can read.
+// checkRequires refuses a requires that does not name, for each entry, one listed
+// package per project. A cycle is accepted: gcc and its libraries may form one.
+//
+// The field is newer than some readers of version 1. Those refuse the lock for
+// its unknown field; none can take it for a lock without requirements.
 func (l *PackLock) checkRequires() error {
 	listed := map[string]bool{}
+	versions := map[string]int{}
 	for _, a := range l.Artifacts {
 		listed[a.Project+"\x00"+a.Platform] = true
+		versions[a.Project+"\x00"+a.Platform]++
 	}
 	for _, a := range l.Artifacts {
 		if a.Requires == nil {
@@ -121,6 +126,9 @@ func (l *PackLock) checkRequires() error {
 			}
 			if !listed[r+"\x00"+a.Platform] {
 				return fmt.Errorf("seed.lock entry %s %s requires %q, which the lock does not list for %s", a.Project, a.Version, r, a.Platform)
+			}
+			if versions[r+"\x00"+a.Platform] > 1 {
+				return fmt.Errorf("seed.lock entry %s %s requires %s, which the lock lists in two versions for %s", a.Project, a.Version, r, a.Platform)
 			}
 			once[r] = true
 		}

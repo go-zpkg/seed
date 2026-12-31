@@ -201,6 +201,9 @@ func TestPackLockValidateRequires(t *testing.T) {
 			{"b", "1", "linux/x86-64", h, []string{"a"}}, // a cycle is no mistake
 			{"c", "1", "linux/x86-64", h, []string{}},
 			{"d", "1", "linux/arm64", h, []string{}},
+			{"e", "1", "linux/x86-64", h, []string{}}, // twice, and nobody's need
+			{"e", "2", "linux/x86-64", h, []string{}},
+			{"c", "2", "linux/arm64", h, []string{}}, // once per platform
 		}}
 	}
 	if err := lock([]string{"c", "b"}).Validate(); err != nil {
@@ -210,9 +213,10 @@ func TestPackLockValidateRequires(t *testing.T) {
 		"has no requires ([] when it needs nothing)": nil,
 		"requires itself":  {"b", "a"},
 		"requires b twice": {"b", "c", "b"},
-		`requires "x", which the lock does not list for linux/x86-64`:   {"x"},
-		`requires "d", which the lock does not list for linux/x86-64`:   {"d"},
-		`requires "b 1", which the lock does not list for linux/x86-64`: {"b 1"},
+		"requires e, which the lock lists in two versions for linux/x86-64": {"e"},
+		`requires "x", which the lock does not list for linux/x86-64`:       {"x"},
+		`requires "d", which the lock does not list for linux/x86-64`:       {"d"},
+		`requires "b 1", which the lock does not list for linux/x86-64`:     {"b 1"},
 	} {
 		if err := lock(requires).Validate(); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%v: %v, want %q", requires, err, want)

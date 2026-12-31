@@ -180,9 +180,17 @@ under a lock the lock is the whole dependency graph. `internal/seed/packrequires
 measures it from the packed files before anything is published: the libraries and
 the loader an ELF file names, wherever it is, and the interpreter of a script in
 `bin`, `sbin` or `libexec`. A need that no package of the set provides stops the
-run. Programs run by name cannot be read from a file, so `ranByName` lists them
-(autoconf runs m4, gcc runs as and ld). Cycles are allowed: glibc's scripts need
-bash, and bash needs glibc.
+run. Libraries are read as the loader reads them, from the segments of the file and
+not from its sections, and a name counts as a library only if it leads to one.
+
+The measure has limits, and a consumer has nothing else to go by. A library opened
+with `dlopen` is not seen. Programs run by name cannot be read from a file, so
+`ranByName` lists by hand those we know of (autoconf runs m4, gcc runs as and ld);
+one that is missing from that table is missing from the lock. libtool's compiler and
+linker are not in it: they are the caller's choice.
+
+Cycles are allowed: glibc's scripts need bash, and bash needs glibc. A project that
+another one requires is listed in one version per platform.
 
 The lock names no registry that is trusted by itself: a consumer is to accept an
 artifact only if its (project, version, platform, digest) is in the lock and its

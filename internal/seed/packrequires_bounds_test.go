@@ -1,0 +1,449 @@
+package seed
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"compress/zlib"
+	"debug/elf"
+	"encoding/binary"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+// needsX is a program that needs libx.so.
+var needsX = packEntry{name: "bin/a", mode: 0o755, data: loadable{needed: []string{"libx.so"}}.String()}
+
+// An entry that has the name of a library and is not one must not pass for it: the
+// package would be published without the requirement its program has.
+func TestMeasureRequiresCountsOnlyRealLibraries(t *testing.T) {
+	lib := loadable{}.String()
+	for name, entries := range map[string][]packEntry{
+		"text file":      {{name: "lib/libx.so", mode: 0o755, data: "INPUT(-lx)"}},
+		"program":        {{name: "lib/libx.so", mode: 0o755, data: loadable{typ: elf.ET_EXEC}.String()}},
+		"object file":    {{name: "lib/libx.so", mode: 0o755, data: loadable{typ: elf.ET_REL}.String()}},
+		"dangling link":  {{name: "lib/libx.so", link: "libx.so.1"}},
+		"link to itself": {{name: "lib/libx.so", link: "libx.so"}},
+		"two links in a circle": {
+			{name: "lib/libx.so", link: "liby.so"}, {name: "lib/liby.so", link: "libx.so"}},
+		"absolute link": {
+			{name: "lib/libx.so", link: "/lib/libx.so.1"}, {name: "lib/libx.so.1", mode: 0o755, data: lib}},
+		"link out of the package": {
+			{name: "lib/libx.so", link: "../../v1/lib/libx.so.1"}, {name: "lib/libx.so.1", mode: 0o755, data: lib}},
+		"outside lib": {{name: "share/libx.so", mode: 0o755, data: lib}},
+	} {
+		dir := t.TempDir()
+		writeTarPack(t, dir, "ex.org/a", "1", append([]packEntry{needsX}, entries...)...)
+		if got, err := measure(t, dir); err == nil || !strings.Contains(err.Error(), `needs the library "libx.so", which no package holds`) {
+			t.Errorf("%s: got %v, %v", name, got, err)
+		}
+	}
+}
+
+// A library is found through the links that lead to it inside its package.
+func TestMeasureRequiresFollowsLinks(t *testing.T) {
+	lib := loadable{}.String()
+	chain := func(links int) []packEntry {
+		e := []packEntry{{name: fmt.Sprintf("lib/l%d", links), mode: 0o755, data: lib}, {name: "lib/libx.so", link: "l1"}}
+		for i := 1; i < links; i++ {
+			e = append(e, packEntry{name: fmt.Sprintf("lib/l%d", i), link: fmt.Sprintf("l%d", i+1)})
+		}
+		return e
+	}
+	for name, entries := range map[string][]packEntry{
+		"soname":       {{name: "lib/libx.so", link: "libx.so.1"}, {name: "lib/libx.so.1", link: "libx.so.1.2"}, {name: "lib/libx.so.1.2", mode: 0o755, data: lib}},
+		"other dir":    {{name: "lib64/libx.so", link: "../lib/x/real.so"}, {name: "lib/x/real.so", mode: 0o755, data: lib}},
+		"hard link":    {{name: "lib/real.so", mode: 0o755, data: lib}, {name: "lib/libx.so", link: "ex.org/x/v1/lib/real.so", typ: tar.TypeLink}},
+		"longest path": chain(maxLinks - 1),
+	} {
+		dir := t.TempDir()
+		writeTarPack(t, dir, "ex.org/x", "1", entries...)
+		writeTarPack(t, dir, "ex.org/a", "1", needsX)
+		got, err := measure(t, dir)
+		if want := []string{"ex.org/x"}; err != nil || !reflect.DeepEqual(got["ex.org/a"], want) {
+			t.Errorf("%s: got %v, %v, want %v", name, got["ex.org/a"], err, want)
+		}
+	}
+	dir := t.TempDir()
+	writeTarPack(t, dir, "ex.org/x", "1", chain(maxLinks)...)
+	writeTarPack(t, dir, "ex.org/a", "1", needsX)
+	if got, err := measure(t, dir); err == nil || !strings.Contains(err.Error(), "which no package holds") {
+		t.Errorf("a chain of %d links: %v, %v", maxLinks, got, err)
+	}
+}
+
+// A package's own library, in a directory below lib that its programs name by
+// themselves, is its own; another package cannot count on it.
+func TestMeasureRequiresOfAPrivateLibrary(t *testing.T) {
+	private := packEntry{name: "lib/private/libx.so", mode: 0o755, data: loadable{}.String()}
+	dir := t.TempDir()
+	writeTarPack(t, dir, "ex.org/a", "1", needsX, private)
+	if got, err := measure(t, dir); err != nil || len(got["ex.org/a"]) != 0 {
+		t.Errorf("its own: %v, %v", got, err)
+	}
+	dir = t.TempDir()
+	writeTarPack(t, dir, "ex.org/x", "1", private)
+	writeTarPack(t, dir, "ex.org/a", "1", needsX)
+	if got, err := measure(t, dir); err == nil || !strings.Contains(err.Error(), "which no package holds") {
+		t.Errorf("of another package: %v, %v", got, err)
+	}
+}
+
+// A dangling link in bin offers no program.
+func TestMeasureRequiresOfADanglingProgram(t *testing.T) {
+	script := packEntry{name: "bin/s", mode: 0o755, data: "#!/usr/bin/env perl\n"}
+	dir := t.TempDir()
+	writeTarPack(t, dir, "ex.org/a", "1", script, packEntry{name: "bin/perl", link: "perl5"})
+	if got, err := measure(t, dir); err == nil || !strings.Contains(err.Error(), `needs the program "perl", which no package holds`) {
+		t.Errorf("dangling: %v, %v", got, err)
+	}
+	dir = t.TempDir()
+	writeTarPack(t, dir, "ex.org/a", "1", script, packEntry{name: "bin/perl", link: "perl5"}, packEntry{name: "bin/perl5", mode: 0o755, data: "x"})
+	if got, err := measure(t, dir); err != nil || len(got["ex.org/a"]) != 0 {
+		t.Errorf("linked: %v, %v", got, err)
+	}
+}
+
+func TestMeasureRequiresRefusesEntries(t *testing.T) {
+	file := packEntry{name: "lib/x", mode: 0o644, data: "x"}
+	for name, c := range map[string]struct {
+		entries []packEntry
+		want    string
+	}{
+		"pipe":              {[]packEntry{{name: "lib/x", typ: tar.TypeFifo}}, `the entry "ex.org/a/v1/lib/x" is of type '6'`},
+		"device":            {[]packEntry{{name: "lib/x", typ: tar.TypeChar}}, "is of type '3'"},
+		"newline":           {[]packEntry{{name: "lib/x\nPACK ok", mode: 0o644}}, `the entry "ex.org/a/v1/lib/x\nPACK ok" has a control character`},
+		"file twice":        {[]packEntry{file, file}, `the entry "ex.org/a/v1/lib/x" is there twice`},
+		"link after a file": {[]packEntry{file, {name: "lib/x", link: "y"}}, "is there twice"},
+		"file after a link": {[]packEntry{{name: "lib/x", link: "y"}, file}, "is there twice"},
+	} {
+		dir := t.TempDir()
+		writeTarPack(t, dir, "ex.org/a", "1", c.entries...)
+		if got, err := measure(t, dir); err == nil || !strings.Contains(err.Error(), c.want) || got != nil {
+			t.Errorf("%s: got %v, %v, want %q", name, got, err, c.want)
+		}
+	}
+}
+
+// What a package has kept in memory for its names is bounded, entries and needed
+// libraries alike.
+func TestMeasureRequiresBoundsTheNames(t *testing.T) {
+	n := newPackNeeds()
+	n.names = maxNames - 64 - 3
+	if err := n.spend("abc"); err != nil {
+		t.Errorf("at the limit: %v", err)
+	}
+	if err := n.spend(""); err == nil || !strings.Contains(err.Error(), "bytes of names") {
+		t.Errorf("over the limit: %v", err)
+	}
+	h := &tar.Header{Name: "r/a", Linkname: "b", Typeflag: tar.TypeSymlink}
+	if err := n.record("r/", "a", h); err == nil || !strings.Contains(err.Error(), "bytes of names") {
+		t.Errorf("an entry over the limit: %v", err)
+	}
+	data := loadable{needed: []string{"libx.so"}}.String()
+	if err := n.readFile("bin/a", &tar.Header{Size: 1}, strings.NewReader(data)); err == nil || !strings.Contains(err.Error(), "bytes of names") {
+		t.Errorf("a needed library over the limit: %v", err)
+	}
+}
+
+// drop removes the entries of a dynamic table that have the tag.
+func drop(tag elf.DynTag) func([]elf.Dyn64) []elf.Dyn64 {
+	return func(dyn []elf.Dyn64) (kept []elf.Dyn64) {
+		for _, d := range dyn {
+			if d.Tag != int64(tag) {
+				kept = append(kept, d)
+			}
+		}
+		return kept
+	}
+}
+
+// again appends a copy of the segments of type typ.
+func again(typ elf.ProgType) func([]elf.Prog64) []elf.Prog64 {
+	return func(progs []elf.Prog64) []elf.Prog64 {
+		for _, p := range progs {
+			if p.Type == uint32(typ) {
+				return append(progs, p)
+			}
+		}
+		return progs
+	}
+}
+
+// notes pads the program headers to k with segments the loader ignores.
+func notes(k int) func([]elf.Prog64) []elf.Prog64 {
+	return func(progs []elf.Prog64) []elf.Prog64 {
+		for len(progs) < k {
+			progs = append(progs, elf.Prog64{Type: uint32(elf.PT_NOTE)})
+		}
+		return progs
+	}
+}
+
+// table pads a dynamic table to k entries.
+func table(k int) func([]elf.Dyn64) []elf.Dyn64 {
+	return func(dyn []elf.Dyn64) []elf.Dyn64 {
+		pad := make([]elf.Dyn64, k-len(dyn))
+		for i := range pad {
+			pad[i].Tag = int64(elf.DT_DEBUG)
+		}
+		return append(pad, dyn...)
+	}
+}
+
+func TestReadELFRefusesWhatTheLoaderCannotRead(t *testing.T) {
+	x := []string{"libx.so"}
+	for name, c := range map[string]struct {
+		file loadable
+		want string
+	}{
+		"two dynamic segments": {loadable{needed: x, progs: again(elf.PT_DYNAMIC)}, "two dynamic segments"},
+		"overlapping segments": {loadable{needed: x, progs: again(elf.PT_LOAD)}, "the dynamic segment: the address "},
+		"no end mark":          {loadable{needed: x, dyn: drop(elf.DT_NULL)}, "a dynamic segment without its end mark"},
+		"no string table":      {loadable{needed: x, dyn: drop(elf.DT_STRTAB)}, "needs libraries and has no string table"},
+		"large table":          {loadable{needed: x, dyn: table(maxDynamic/16 + 1)}, "a dynamic segment of 65552 bytes, more than 65536"},
+		"many segments":        {loadable{needed: x, progs: notes(maxSegments + 1)}, "129 program headers, more than 128"},
+		"endless name":         {loadable{needed: []string{strings.Repeat("l", maxSoname+1)}}, "has no end within 256 bytes"},
+		"unloaded table": {loadable{needed: x, progs: func(p []elf.Prog64) []elf.Prog64 {
+			p[0].Vaddr = 1 << 40
+			return p
+		}}, "the dynamic segment: the address 0x10000000000 is in no loaded segment"},
+		"table past the end": {loadable{needed: x, progs: func(p []elf.Prog64) []elf.Prog64 {
+			p[0].Vaddr, p[1].Filesz, p[1].Memsz = 1<<20, 1<<21, 1<<21
+			return p
+		}}, "the dynamic segment: EOF"},
+	} {
+		if err := readOne(t, strings.NewReader(c.file.String())); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+	}
+}
+
+func TestReadELFAcceptsTheLimits(t *testing.T) {
+	long := strings.Repeat("l", maxSoname)
+	for name, f := range map[string]loadable{
+		"segments": {needed: []string{long}, progs: notes(maxSegments)},
+		"table":    {needed: []string{long}, dyn: table(maxDynamic / 16)},
+	} {
+		n := newPackNeeds()
+		if err := n.readELF("bin/a", strings.NewReader(f.String())); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if want := map[string]string{long: "bin/a"}; !reflect.DeepEqual(n.needLib, want) {
+			t.Errorf("%s: needs %v", name, n.needLib)
+		}
+	}
+	// A dynamic table that needs nothing has no use for a string table.
+	free := loadable{needed: []string{"libx.so"}, dyn: func(d []elf.Dyn64) []elf.Dyn64 { return drop(elf.DT_STRTAB)(drop(elf.DT_NEEDED)(d)) }}
+	if err := readOne(t, strings.NewReader(free.String())); err != nil {
+		t.Errorf("a table that needs nothing: %v", err)
+	}
+}
+
+// The segments decide, as they do for the loader: sections that tell another
+// story, or that point nowhere, change nothing.
+func TestReadELFIgnoresTheSections(t *testing.T) {
+	b := []byte(loadable{needed: []string{"libx.so"}}.String())
+	binary.LittleEndian.PutUint64(b[40:], 1<<50) // e_shoff
+	n := newPackNeeds()
+	if err := n.readELF("bin/a", bytes.NewReader(b)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := n.needLib["libx.so"]; !ok {
+		t.Errorf("needs %v", n.needLib)
+	}
+}
+
+// big32 is a 32-bit big-endian library that needs name.
+func big32(name string) []byte {
+	const ehsize, phsize = 52, 32
+	be := binary.BigEndian
+	const strs = ehsize + 2*phsize
+	text := append([]byte{0}, name+"\x00"...)
+	dyn := []elf.Dyn32{{Tag: int32(elf.DT_NEEDED), Val: 1}, {Tag: int32(elf.DT_STRTAB), Val: strs}, {Tag: int32(elf.DT_NULL)}}
+	at := uint32(strs + len(text))
+	size := uint32(8 * len(dyn))
+	h := elf.Header32{
+		Type: uint16(elf.ET_DYN), Machine: uint16(elf.EM_PPC), Version: 1, Phoff: ehsize, Ehsize: ehsize,
+		Phentsize: phsize, Phnum: 2, Shoff: 1 << 30, Shentsize: 40, Shnum: 7, Shstrndx: 6,
+	}
+	copy(h.Ident[:], elf.ELFMAG)
+	h.Ident[elf.EI_CLASS], h.Ident[elf.EI_DATA], h.Ident[elf.EI_VERSION] = byte(elf.ELFCLASS32), byte(elf.ELFDATA2MSB), 1
+	var out bytes.Buffer
+	binary.Write(&out, be, h)
+	binary.Write(&out, be, []elf.Prog32{
+		{Type: uint32(elf.PT_LOAD), Filesz: at + size, Memsz: at + size},
+		{Type: uint32(elf.PT_DYNAMIC), Off: at, Vaddr: at, Filesz: size, Memsz: size},
+	})
+	out.Write(text)
+	binary.Write(&out, be, dyn)
+	return out.Bytes()
+}
+
+func TestReadELF32BigEndian(t *testing.T) {
+	n := newPackNeeds()
+	if err := n.readELF("lib/liba.so", bytes.NewReader(big32("libx.so"))); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]string{"libx.so": "lib/liba.so"}; !reflect.DeepEqual(n.needLib, want) || !n.files["lib/liba.so"] {
+		t.Errorf("needs %v, files %v", n.needLib, n.files)
+	}
+	many := big32("libx.so")
+	binary.BigEndian.PutUint16(many[44:], maxSegments+1)
+	if err := readOne(t, bytes.NewReader(many)); err == nil || !strings.Contains(err.Error(), "129 program headers") {
+		t.Errorf("too many segments: %v", err)
+	}
+}
+
+// bombs are small files that would have a reader of ELF files allocate far more
+// than they hold. want is the refusal; "" is for the one that asks for nothing,
+// since the part that inflates is no longer read.
+func bombs(t *testing.T) []struct {
+	name, data, want string
+} {
+	t.Helper()
+	phnum := []byte(loadable{}.String())
+	binary.LittleEndian.PutUint16(phnum[56:], 0xffff)
+
+	// 65535 needed libraries, that all have the same long name.
+	needed := loadable{needed: []string{strings.Repeat("l", 1<<20)}, dyn: func(d []elf.Dyn64) []elf.Dyn64 {
+		all := make([]elf.Dyn64, 0xffff, 0x10001)
+		for i := range all {
+			all[i] = d[0]
+		}
+		return append(all, d[1:]...)
+	}}
+
+	// Section names that inflate to 256 MiB.
+	var z bytes.Buffer
+	binary.Write(&z, binary.LittleEndian, elf.Chdr64{Type: uint32(elf.COMPRESS_ZLIB), Size: 256 << 20, Addralign: 1})
+	zw := zlib.NewWriter(&z)
+	zero := make([]byte, 1<<20)
+	for range 256 {
+		if _, err := zw.Write(zero); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	h := elf.Header64{
+		Type: uint16(elf.ET_DYN), Machine: uint16(elf.EM_X86_64), Version: 1, Ehsize: 64, Phentsize: 56,
+		Shoff: 64, Shentsize: 64, Shnum: 2, Shstrndx: 1,
+	}
+	copy(h.Ident[:], elf.ELFMAG)
+	h.Ident[elf.EI_CLASS], h.Ident[elf.EI_DATA], h.Ident[elf.EI_VERSION] = byte(elf.ELFCLASS64), byte(elf.ELFDATA2LSB), 1
+	var names bytes.Buffer
+	binary.Write(&names, binary.LittleEndian, h)
+	binary.Write(&names, binary.LittleEndian, []elf.Section64{{}, {
+		Type: uint32(elf.SHT_STRTAB), Flags: uint64(elf.SHF_COMPRESSED), Off: 192, Size: uint64(z.Len()),
+	}})
+	names.Write(z.Bytes())
+
+	return []struct{ name, data, want string }{
+		{"program headers", string(phnum), "65535 program headers, more than 128"},
+		{"needed libraries", needed.String(), "a dynamic segment of 1048592 bytes, more than 65536"},
+		{"section names", names.String(), ""},
+	}
+}
+
+// Reading a bomb allocates next to nothing. The bound is far above what the
+// reader uses and far below what each file asks for.
+func TestReadELFBoundsItsMemory(t *testing.T) {
+	const most = 32 << 20
+	for _, b := range bombs(t) {
+		r := strings.NewReader(b.data)
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		err := readOne(t, r)
+		runtime.ReadMemStats(&after)
+		if used := after.TotalAlloc - before.TotalAlloc; used > most {
+			t.Errorf("%s: allocated %d bytes for a file of %d", b.name, used, len(b.data))
+		}
+		switch {
+		case b.want == "" && err != nil:
+			t.Errorf("%s: %v", b.name, err)
+		case b.want != "" && (err == nil || !strings.Contains(err.Error(), b.want)):
+			t.Errorf("%s: %v, want %q", b.name, err, b.want)
+		}
+	}
+}
+
+func FuzzReadELF(f *testing.F) {
+	for _, l := range []loadable{
+		{},
+		{interp: loader, needed: []string{"libc.so.6", "libx.so"}},
+		{needed: []string{"libx.so"}, noSections: true},
+		{needed: []string{"libx.so"}, badLink: true},
+		{needed: []string{"libx.so"}, progs: again(elf.PT_LOAD)},
+		{typ: elf.ET_REL},
+	} {
+		f.Add([]byte(l.String()))
+	}
+	f.Add(big32("libx.so"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		n := newPackNeeds()
+		if err := n.readELF("bin/a", bytes.NewReader(data)); err != nil {
+			return
+		}
+		if n.names > maxNames {
+			t.Errorf("kept %d bytes of names", n.names)
+		}
+		for l := range n.needLib {
+			if len(l) > max(maxSoname, maxShebang) || strings.Contains(l[1:], "/") {
+				t.Errorf("needs %q", l)
+			}
+		}
+	})
+}
+
+func FuzzReadNeeds(f *testing.F) {
+	archive := func(headers ...tar.Header) []byte {
+		var buf bytes.Buffer
+		tw := tar.NewWriter(&buf)
+		for _, h := range headers {
+			if err := tw.WriteHeader(&h); err != nil {
+				f.Fatal(err)
+			}
+		}
+		if err := tw.Flush(); err != nil {
+			f.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	f.Add(archive(tar.Header{Name: "p/v1/", Typeflag: tar.TypeDir}, tar.Header{Name: "p/v1/lib/a", Linkname: "b", Typeflag: tar.TypeSymlink}))
+	f.Add(archive(tar.Header{Name: "p/v1/lib/a", Linkname: "p/v1/lib/a", Typeflag: tar.TypeLink}))
+	f.Add(archive(tar.Header{Name: "p/v1/lib/a", Typeflag: tar.TypeFifo}))
+	f.Add(archive(tar.Header{Name: "../a", Typeflag: tar.TypeReg}))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		file := filepath.Join(t.TempDir(), "v1.tar.gz")
+		var buf bytes.Buffer
+		zw := gzip.NewWriter(&buf)
+		if _, err := zw.Write(data); err != nil {
+			t.Fatal(err)
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, buf.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		n, err := readNeeds(PackFile{Project: "p", Version: "1", Path: file})
+		if err != nil {
+			return
+		}
+		for lib := range n.libs {
+			if !n.own[lib] {
+				t.Errorf("offers %q, which it does not have", lib)
+			}
+		}
+		if len(n.programs) > len(n.files)+len(n.links) {
+			t.Errorf("%d programs in %d entries", len(n.programs), len(n.files)+len(n.links))
+		}
+	})
+}

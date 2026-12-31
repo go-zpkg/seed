@@ -25,6 +25,7 @@ type packEntry struct {
 	mode int64
 	data string
 	link string
+	typ  byte // the tar type, when it is not the one the other fields call for
 }
 
 // writeTarPack writes the tarball a split would, with entries under
@@ -42,6 +43,9 @@ func writeTarPack(t *testing.T, dir, proj, ver string, entries ...packEntry) {
 		h := &tar.Header{Name: root + e.name, Mode: e.mode, Size: int64(len(e.data)), Typeflag: tar.TypeReg}
 		if e.link != "" {
 			h = &tar.Header{Name: root + e.name, Linkname: e.link, Mode: 0o777, Typeflag: tar.TypeSymlink}
+		}
+		if e.typ != 0 {
+			h.Typeflag = e.typ
 		}
 		if err := tw.WriteHeader(h); err != nil {
 			t.Fatal(err)
@@ -66,27 +70,27 @@ type loadable struct {
 	needed     []string
 	noSections bool // keep the dynamic segment, drop the section table
 	cutInterp  bool // the loader's segment runs past the end of the file
-	badLink    bool // the dynamic section names a string table that is not there
+	badLink    bool // the dynamic segment names a string table that is not loaded
+
+	// dyn and progs, when set, have the last word on the dynamic table and on
+	// the program headers.
+	dyn   func([]elf.Dyn64) []elf.Dyn64
+	progs func([]elf.Prog64) []elf.Prog64
 }
 
+// String lays the file out as header, contents, sections and program headers.
+// All but the last are loaded, at the address that is their offset.
 func (l loadable) String() string {
 	const ehsize, phsize, shsize = 64, 56, 64
 	le := binary.LittleEndian
 	if l.typ == elf.ET_NONE {
 		l.typ = elf.ET_DYN
 	}
-	phnum := 0
-	if l.interp != "" {
-		phnum++
-	}
-	if len(l.needed) > 0 {
-		phnum++
-	}
 	var body bytes.Buffer
-	at := func() uint64 { return uint64(ehsize + phnum*phsize + body.Len()) }
-	var phdrs bytes.Buffer
+	at := func() uint64 { return uint64(ehsize + body.Len()) }
+	var progs []elf.Prog64
 	segment := func(typ elf.ProgType, off, size uint64) {
-		binary.Write(&phdrs, le, elf.Prog64{Type: uint32(typ), Flags: 4, Off: off, Filesz: size, Memsz: size, Align: 1})
+		progs = append(progs, elf.Prog64{Type: uint32(typ), Flags: 4, Off: off, Vaddr: off, Filesz: size, Memsz: size, Align: 1})
 	}
 	if l.interp != "" {
 		size := uint64(len(l.interp) + 1)
@@ -103,16 +107,19 @@ func (l loadable) String() string {
 			dyn = append(dyn, elf.Dyn64{Tag: int64(elf.DT_NEEDED), Val: uint64(len(strs))})
 			strs = append(append(strs, n...), 0)
 		}
-		dyn = append(dyn, elf.Dyn64{Tag: int64(elf.DT_NULL)})
+		strtab := at()
+		if l.badLink {
+			strtab = 1 << 40
+		}
+		dyn = append(dyn, elf.Dyn64{Tag: int64(elf.DT_STRTAB), Val: strtab}, elf.Dyn64{Tag: int64(elf.DT_NULL)})
+		if l.dyn != nil {
+			dyn = l.dyn(dyn)
+		}
 		sections = append(sections, elf.Section64{Name: 1, Type: uint32(elf.SHT_STRTAB), Off: at(), Size: uint64(len(strs))})
 		body.Write(strs)
 		size := uint64(16 * len(dyn))
 		segment(elf.PT_DYNAMIC, at(), size)
-		link := uint32(1)
-		if l.badLink {
-			link = 99
-		}
-		sections = append(sections, elf.Section64{Name: 9, Type: uint32(elf.SHT_DYNAMIC), Off: at(), Size: size, Link: link, Entsize: 16})
+		sections = append(sections, elf.Section64{Name: 9, Type: uint32(elf.SHT_DYNAMIC), Off: at(), Size: size, Link: 1, Entsize: 16})
 		binary.Write(&body, le, dyn)
 	}
 	names := "\x00.dynstr\x00.dynamic\x00.shstrtab\x00"
@@ -120,7 +127,7 @@ func (l loadable) String() string {
 	body.WriteString(names)
 	h := elf.Header64{
 		Type: uint16(l.typ), Machine: uint16(elf.EM_X86_64), Version: 1,
-		Phoff: ehsize, Ehsize: ehsize, Phentsize: phsize, Phnum: uint16(phnum), Shentsize: shsize,
+		Ehsize: ehsize, Phentsize: phsize, Shentsize: shsize,
 	}
 	copy(h.Ident[:], elf.ELFMAG)
 	h.Ident[elf.EI_CLASS], h.Ident[elf.EI_DATA], h.Ident[elf.EI_VERSION] = byte(elf.ELFCLASS64), byte(elf.ELFDATA2LSB), 1
@@ -128,10 +135,17 @@ func (l loadable) String() string {
 		h.Shoff, h.Shnum, h.Shstrndx = at(), uint16(len(sections)), uint16(len(sections)-1)
 		binary.Write(&body, le, sections)
 	}
+	if len(l.needed) > 0 {
+		segment(elf.PT_LOAD, 0, at())
+	}
+	if l.progs != nil {
+		progs = l.progs(progs)
+	}
+	h.Phoff, h.Phnum = at(), uint16(len(progs))
 	var out bytes.Buffer
 	binary.Write(&out, le, h)
-	out.Write(phdrs.Bytes())
 	out.Write(body.Bytes())
+	binary.Write(&out, le, progs)
 	return out.String()
 }
 
@@ -245,18 +259,18 @@ func TestMeasureRequiresRefusals(t *testing.T) {
 			// share is not where a loader looks.
 			writeTarPack(t, dir, "ex.org/b", "1", lib("share/libx.so"))
 			writeTarPack(t, dir, "ex.org/a", "1", packEntry{name: "bin/a", mode: 0o755, data: loadable{needed: []string{"libx.so"}}.String()})
-		}, "ex.org/a: bin/a needs the library libx.so, which no package holds"},
+		}, "ex.org/a: bin/a needs the library \"libx.so\", which no package holds"},
 		"library of two": {func(t *testing.T, dir string) {
 			writeTarPack(t, dir, "ex.org/b", "1", lib("lib/libx.so"))
 			writeTarPack(t, dir, "ex.org/c", "1", lib("lib64/libx.so"))
 			writeTarPack(t, dir, "ex.org/a", "1", packEntry{name: "bin/a", mode: 0o755, data: loadable{needed: []string{"libx.so"}}.String()})
-		}, "needs the library libx.so, which ex.org/b, ex.org/c all hold"},
+		}, "needs the library \"libx.so\", which ex.org/b, ex.org/c all hold"},
 		"program of nobody": {func(t *testing.T, dir string) {
 			// the package holds a file of that name, but not where PATH looks.
 			writeTarPack(t, dir, "ex.org/a", "1",
 				packEntry{name: "bin/a", mode: 0o755, data: "#!/usr/bin/env perl\n"},
 				packEntry{name: "share/perl", mode: 0o644, data: "x"})
-		}, "ex.org/a: bin/a needs the program perl, which no package holds"},
+		}, "ex.org/a: bin/a needs the program \"perl\", which no package holds"},
 		"interpreter path": {func(t *testing.T, dir string) {
 			writeTarPack(t, dir, "ex.org/a", "1", packEntry{name: "bin/a", mode: 0o755, data: "#!/usr/bin/perl -w\n"})
 		}, `bin/a: the interpreter line "#!/usr/bin/perl -w" is neither`},
@@ -275,12 +289,12 @@ func TestMeasureRequiresRefusals(t *testing.T) {
 		"loader name": {func(t *testing.T, dir string) {
 			writeTarPack(t, dir, "ex.org/a", "1", packEntry{name: "bin/a", mode: 0o755, data: loadable{interp: strings.Repeat("l", maxShebang)}.String()})
 		}, fmt.Sprintf("a loader name of %d bytes", maxShebang+1)},
-		"no dynamic section": {func(t *testing.T, dir string) {
+		"no section table": {func(t *testing.T, dir string) {
 			writeTarPack(t, dir, "ex.org/a", "1", packEntry{name: "bin/a", mode: 0o755, data: loadable{needed: []string{"libx.so"}, noSections: true}.String()})
-		}, "a dynamic segment without its section"},
+		}, "bin/a needs the library \"libx.so\", which no package holds"},
 		"broken ELF": {func(t *testing.T, dir string) {
 			writeTarPack(t, dir, "ex.org/a", "1", packEntry{name: "bin/a", mode: 0o755, data: elf.ELFMAG + "junk"})
-		}, "ex.org/a 1: bin/a: "},
+		}, "ex.org/a 1: bin/a: an ELF header cut short: "},
 		"not gzip": {func(t *testing.T, dir string) {
 			writePack(t, dir, "ex.org/a", "1", "tarball")
 		}, "ex.org/a 1: "},
@@ -319,8 +333,6 @@ func TestMeasureRequiresRefusals(t *testing.T) {
 	}
 }
 
-// The limits themselves are accepted: an interpreter line that ends the file at
-// maxShebang bytes, a loader name of as many.
 // A script counts where a package's programs are run from, not in a library or
 // data directory, whatever its executable bit says.
 func TestMeasureRequiresReadsScriptsWhereTheyAreRun(t *testing.T) {
@@ -344,6 +356,8 @@ func TestMeasureRequiresReadsScriptsWhereTheyAreRun(t *testing.T) {
 	}
 }
 
+// The limits themselves are accepted: an interpreter line that ends the file at
+// maxShebang bytes, a loader name of as many.
 func TestMeasureRequiresAtTheLimits(t *testing.T) {
 	dir := t.TempDir()
 	name := strings.Repeat("l", maxShebang-1) // and its NUL
@@ -359,7 +373,7 @@ func TestMeasureRequiresAtTheLimits(t *testing.T) {
 
 // The size is judged on the header, before a byte goes to the disk.
 func TestMeasureRequiresBoundsAnELFFile(t *testing.T) {
-	n := &packNeeds{needLib: map[string]string{}, needProg: map[string]string{}}
+	n := newPackNeeds()
 	data := loadable{}.String()
 	if err := n.readFile("bin/a", &tar.Header{Size: maxProgram + 1}, strings.NewReader(data)); err == nil || !strings.Contains(err.Error(), "an ELF file of 1073741825 bytes, more than") {
 		t.Errorf("over the limit: %v", err)
@@ -377,7 +391,7 @@ func readOne(t *testing.T, r io.Reader) (err error) {
 			t.Errorf("readFile panicked: %v", p)
 		}
 	}()
-	n := &packNeeds{needLib: map[string]string{}, needProg: map[string]string{}}
+	n := newPackNeeds()
 	return n.readFile("bin/a", &tar.Header{Size: 1, Mode: 0o755}, r)
 }
 
@@ -405,7 +419,7 @@ func TestMeasureRequiresRefusesADamagedELFFile(t *testing.T) {
 	if err := readOne(t, strings.NewReader(loadable{interp: "/l", cutInterp: true}.String())); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Errorf("a loader name that runs past the end of the file: %v", err)
 	}
-	if err := readOne(t, strings.NewReader(loadable{needed: []string{"libc.so.6"}, badLink: true}.String())); err == nil {
-		t.Error("a dynamic section without its string table was accepted")
+	if err := readOne(t, strings.NewReader(loadable{needed: []string{"libc.so.6"}, badLink: true}.String())); err == nil || !strings.Contains(err.Error(), "the name of a needed library: the address 0x10000000001 is in no loaded segment") {
+		t.Errorf("a string table that is not loaded: %v", err)
 	}
 }

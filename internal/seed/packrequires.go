@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"debug/elf"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -12,11 +13,23 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // maxProgram bounds one ELF file of a package. The largest of gcc 15, cc1plus,
 // is several times smaller.
 const maxProgram = 1 << 30
+
+// Bounds on what one package can make MeasureRequires hold in memory. Real
+// programs have some ten segments, a dynamic segment of under a kilobyte and
+// sonames of a few dozen bytes.
+const (
+	maxSegments = 128
+	maxDynamic  = 64 << 10
+	maxSoname   = 255
+	maxLinks    = 40       // the kernel's own limit on links followed
+	maxNames    = 16 << 20 // see spend
+)
 
 // ranByName lists what a project runs, or has the compiler read, without any
 // file saying so in a form MeasureRequires can read: bison starts m4 by name,
@@ -24,24 +37,39 @@ const maxProgram = 1 << 30
 // adds to what is measured and never replaces it.
 //
 // A shell utility is listed only where the package's main program is itself a
-// shell script (autoconf's output and libtool), not for a side script such as
-// gzip's zgrep.
+// shell script (autoconf's output, libtool and texindex), not for a side script
+// such as gzip's zgrep. The compiler and the linker that libtool drives are the
+// caller's choice, so they are not listed: listing them would put this gcc in the
+// way of the one the caller means.
 var ranByName = map[string][]string{
-	"gnu.org/autoconf": {"gnu.org/coreutils", "gnu.org/grep", "gnu.org/m4", "gnu.org/sed"},
+	"gnu.org/autoconf": {"gnu.org/coreutils", "gnu.org/gawk", "gnu.org/grep", "gnu.org/m4", "gnu.org/sed"},
 	"gnu.org/automake": {"gnu.org/autoconf"},
 	"gnu.org/bison":    {"gnu.org/m4"},
 	"gnu.org/gcc":      {"gnu.org/binutils", "gnu.org/gcc/libstdcxx", "gnu.org/glibc"},
 	"gnu.org/glibc":    {"kernel.org/linux-headers"},
 	"gnu.org/libtool":  {"gnu.org/coreutils", "gnu.org/grep", "gnu.org/sed"},
+	"gnu.org/texinfo":  {"gnu.org/gawk"},
 }
 
 // packNeeds is what one tarball offers and asks for.
 type packNeeds struct {
-	own      map[string]bool   // basename of every file it holds
-	libs     map[string]bool   // basenames in lib and lib64, which the loader finds
+	own      map[string]bool   // basenames of the shared libraries anywhere below lib and lib64
+	libs     map[string]bool   // those directly in lib and lib64, which the loader finds
 	programs map[string]bool   // basenames in bin and sbin, which PATH finds
 	needLib  map[string]string // soname -> the file that asks for it
 	needProg map[string]string // program -> the script that asks for it
+
+	files map[string]bool   // every regular file -> it is a shared library
+	links map[string]string // every link -> the path it leads to
+	names int               // see spend
+}
+
+func newPackNeeds() *packNeeds {
+	return &packNeeds{
+		own: map[string]bool{}, libs: map[string]bool{}, programs: map[string]bool{},
+		needLib: map[string]string{}, needProg: map[string]string{},
+		files: map[string]bool{}, links: map[string]string{},
+	}
 }
 
 // MeasureRequires says, for each project of packs, which other projects of packs
@@ -114,11 +142,11 @@ func owners(req map[string]bool, project, kind string, need map[string]string, o
 		}
 		switch by := offered[name]; len(by) {
 		case 0:
-			return fmt.Errorf("%s: %s needs the %s %s, which no package holds", project, need[name], kind, name)
+			return fmt.Errorf("%s: %s needs the %s %q, which no package holds", project, need[name], kind, name)
 		case 1:
 			req[by[0]] = true
 		default:
-			return fmt.Errorf("%s: %s needs the %s %s, which %s all hold", project, need[name], kind, name, strings.Join(by, ", "))
+			return fmt.Errorf("%s: %s needs the %s %q, which %s all hold", project, need[name], kind, name, strings.Join(by, ", "))
 		}
 	}
 	return nil
@@ -135,19 +163,22 @@ func readNeeds(p PackFile) (*packNeeds, error) {
 	if err != nil {
 		return nil, err
 	}
-	n := &packNeeds{
-		own: map[string]bool{}, libs: map[string]bool{}, programs: map[string]bool{},
-		needLib: map[string]string{}, needProg: map[string]string{},
-	}
+	n := newPackNeeds()
 	root := p.Project + "/v" + p.Version + "/"
 	tr := tar.NewReader(zr)
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
+			n.offer()
 			return n, nil
 		}
 		if err != nil {
 			return nil, err
+		}
+		switch h.Typeflag {
+		case tar.TypeDir, tar.TypeReg, tar.TypeSymlink, tar.TypeLink:
+		default:
+			return nil, fmt.Errorf("the entry %q is of type %q: a package holds files, directories and links", h.Name, h.Typeflag)
 		}
 		if h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeSymlink && h.Typeflag != tar.TypeLink {
 			continue
@@ -156,19 +187,91 @@ func readNeeds(p PackFile) (*packNeeds, error) {
 		if !ok {
 			return nil, fmt.Errorf("the entry %q is not under %s", h.Name, root)
 		}
-		base := path.Base(rel)
-		n.own[base] = true
-		switch path.Dir(rel) {
-		case "lib", "lib64":
-			n.libs[base] = true
-		case "bin", "sbin":
-			n.programs[base] = true
+		if strings.ContainsFunc(rel, unicode.IsControl) {
+			return nil, fmt.Errorf("the entry %q has a control character in its name", h.Name)
+		}
+		if err := n.record(root, rel, h); err != nil {
+			return nil, err
 		}
 		// A link has no content: archive/tar reads it as empty, so it asks for nothing.
 		if err := n.readFile(rel, h, tr); err != nil {
 			return nil, fmt.Errorf("%s: %w", rel, err)
 		}
 	}
+}
+
+// record notes that the package holds rel, and where it leads if it is a link.
+func (n *packNeeds) record(root, rel string, h *tar.Header) error {
+	_, file := n.files[rel]
+	_, link := n.links[rel]
+	if file || link {
+		return fmt.Errorf("the entry %q is there twice", h.Name)
+	}
+	if err := n.spend(h.Name + h.Linkname); err != nil {
+		return err
+	}
+	switch h.Typeflag {
+	case tar.TypeReg:
+		n.files[rel] = false // readELF says otherwise for a shared library
+	case tar.TypeSymlink:
+		// An absolute target is outside the package: the link leads nowhere here.
+		n.links[rel] = ""
+		if !path.IsAbs(h.Linkname) {
+			n.links[rel] = path.Join(path.Dir(rel), h.Linkname)
+		}
+	case tar.TypeLink: // names its target as the archive does
+		n.links[rel] = strings.TrimPrefix(path.Clean(h.Linkname), root)
+	}
+	return nil
+}
+
+// spend counts what is kept in memory for one name, and refuses past maxNames.
+func (n *packNeeds) spend(name string) error {
+	n.names += len(name) + 64 // and the map entry it goes in
+	if n.names > maxNames {
+		return fmt.Errorf("more than %d bytes of names", maxNames)
+	}
+	return nil
+}
+
+// offer fills own, libs and programs, once every entry is known. Only a shared
+// library counts as a library: a text file or a dangling link that has the name
+// of one does not satisfy the loader, and must not hide that it is missing.
+func (n *packNeeds) offer() {
+	add := func(rel string) {
+		shared, ok := n.resolve(rel)
+		if !ok {
+			return
+		}
+		dir, base := path.Dir(rel), path.Base(rel)
+		if shared && (top(rel) == "lib" || top(rel) == "lib64") {
+			n.own[base] = true
+			if dir == "lib" || dir == "lib64" {
+				n.libs[base] = true
+			}
+		}
+		if dir == "bin" || dir == "sbin" {
+			n.programs[base] = true
+		}
+	}
+	for rel := range n.files {
+		add(rel)
+	}
+	for rel := range n.links {
+		add(rel)
+	}
+}
+
+// resolve follows the links of the package from rel to a file, and says whether
+// that file is a shared library. ok is false when there is no file at the end.
+func (n *packNeeds) resolve(rel string) (shared, ok bool) {
+	for range maxLinks {
+		if shared, ok := n.files[rel]; ok {
+			return shared, true
+		}
+		rel = n.links[rel]
+	}
+	return false, false
 }
 
 // runDirs are the directories a package's scripts are run from. Elsewhere the
@@ -239,6 +342,9 @@ func (n *packNeeds) readELF(rel string, r io.Reader) error {
 	if _, err := io.Copy(tmp, r); err != nil {
 		return err
 	}
+	if err := programHeadersOnly(tmp); err != nil {
+		return err
+	}
 	f, err := elf.NewFile(tmp)
 	if err != nil {
 		return err
@@ -246,11 +352,9 @@ func (n *packNeeds) readELF(rel string, r io.Reader) error {
 	if f.Type != elf.ET_EXEC && f.Type != elf.ET_DYN {
 		return nil // an object file is linked, not loaded
 	}
-	dynamic := false
+	n.files[rel] = f.Type == elf.ET_DYN
 	for _, p := range f.Progs {
 		switch p.Type {
-		case elf.PT_DYNAMIC:
-			dynamic = true
 		case elf.PT_INTERP:
 			if p.Filesz > maxShebang {
 				return fmt.Errorf("a loader name of %d bytes", p.Filesz)
@@ -265,18 +369,139 @@ func (n *packNeeds) readELF(rel string, r io.Reader) error {
 			n.needLib[path.Base(strings.TrimRight(string(b), "\x00"))] = rel
 		}
 	}
-	// debug/elf finds the dynamic table by its section; the loader by its
-	// segment. Without the section it would answer "no library" for a program
-	// that has some.
-	if dynamic && f.SectionByType(elf.SHT_DYNAMIC) == nil {
-		return errors.New("a dynamic segment without its section: the libraries it needs cannot be read")
-	}
-	libs, err := f.ImportedLibraries()
+	libs, err := neededLibraries(f)
 	if err != nil {
 		return err
 	}
 	for _, l := range libs {
+		if err := n.spend(l); err != nil {
+			return err
+		}
 		n.needLib[path.Base(l)] = rel
 	}
 	return nil
+}
+
+// programHeadersOnly makes the ELF header in tmp say that the file has no
+// sections, and refuses more than maxSegments program headers.
+//
+// A program is loaded from its segments; its sections are for tools. debug/elf
+// reads the section names whatever it is asked for, and inflates them when they
+// are marked compressed: a small file could have it allocate gigabytes. Reading
+// what the loader reads is also the only way to report what the loader will do.
+func programHeadersOnly(tmp *os.File) error {
+	h := make([]byte, 64)
+	if _, err := tmp.ReadAt(h, 0); err != nil {
+		return fmt.Errorf("an ELF header cut short: %w", err)
+	}
+	var order binary.ByteOrder = binary.LittleEndian
+	if elf.Data(h[elf.EI_DATA]) == elf.ELFDATA2MSB {
+		order = binary.BigEndian
+	}
+	// Offsets of e_shoff and its end, of e_phnum, e_shnum and e_shstrndx.
+	shoff, shoffEnd, phnum, shnum, shstrndx := 40, 48, 56, 60, 62
+	if elf.Class(h[elf.EI_CLASS]) == elf.ELFCLASS32 {
+		shoff, shoffEnd, phnum, shnum, shstrndx = 32, 36, 44, 48, 50
+	}
+	if k := order.Uint16(h[phnum:]); k > maxSegments {
+		return fmt.Errorf("%d program headers, more than %d", k, maxSegments)
+	}
+	clear(h[shoff:shoffEnd])
+	clear(h[shnum : shnum+2])
+	clear(h[shstrndx : shstrndx+2])
+	_, err := tmp.WriteAt(h, 0)
+	return err
+}
+
+// neededLibraries lists the DT_NEEDED names of f as the loader finds them: from
+// the dynamic segment, through the addresses the file is mapped at. A file with
+// no dynamic segment needs none.
+func neededLibraries(f *elf.File) ([]string, error) {
+	var dyn *elf.Prog
+	for _, p := range f.Progs {
+		if p.Type != elf.PT_DYNAMIC {
+			continue
+		}
+		if dyn != nil {
+			return nil, errors.New("two dynamic segments")
+		}
+		dyn = p
+	}
+	if dyn == nil {
+		return nil, nil
+	}
+	if dyn.Filesz > maxDynamic {
+		return nil, fmt.Errorf("a dynamic segment of %d bytes, more than %d", dyn.Filesz, maxDynamic)
+	}
+	table, err := mapped(f, dyn.Vaddr, dyn.Filesz)
+	if err != nil {
+		return nil, fmt.Errorf("the dynamic segment: %w", err)
+	}
+	word := 8
+	if f.Class == elf.ELFCLASS32 {
+		word = 4
+	}
+	value := func(b []byte) uint64 {
+		if word == 4 {
+			return uint64(f.ByteOrder.Uint32(b))
+		}
+		return f.ByteOrder.Uint64(b)
+	}
+	var names []uint64
+	var strtab uint64
+	ended, hasStrtab := false, false
+	for ; len(table) >= 2*word && !ended; table = table[2*word:] {
+		v := value(table[word:])
+		switch elf.DynTag(value(table)) {
+		case elf.DT_NULL:
+			ended = true
+		case elf.DT_NEEDED:
+			names = append(names, v)
+		case elf.DT_STRTAB:
+			strtab, hasStrtab = v, true // the loader keeps the last one too
+		}
+	}
+	if !ended {
+		return nil, errors.New("a dynamic segment without its end mark")
+	}
+	if len(names) > 0 && !hasStrtab {
+		return nil, errors.New("a dynamic segment that needs libraries and has no string table")
+	}
+	libs := make([]string, 0, len(names))
+	for _, off := range names {
+		b, err := mapped(f, strtab+off, maxSoname+1)
+		if err != nil {
+			return nil, fmt.Errorf("the name of a needed library: %w", err)
+		}
+		name, _, whole := bytes.Cut(b, []byte{0})
+		if !whole {
+			return nil, fmt.Errorf("the name of a needed library has no end within %d bytes", len(b))
+		}
+		libs = append(libs, string(name))
+	}
+	return libs, nil
+}
+
+// mapped reads the bytes of f that are loaded at addr, at most `most` of them:
+// fewer when the segment ends first. An address in no loaded segment, or in two,
+// is refused: what the program would read there is not decided by the file.
+func mapped(f *elf.File, addr, most uint64) ([]byte, error) {
+	var seg *elf.Prog
+	for _, p := range f.Progs {
+		if p.Type != elf.PT_LOAD || addr < p.Vaddr || addr-p.Vaddr >= p.Filesz {
+			continue
+		}
+		if seg != nil {
+			return nil, fmt.Errorf("the address %#x is in two loaded segments", addr)
+		}
+		seg = p
+	}
+	if seg == nil {
+		return nil, fmt.Errorf("the address %#x is in no loaded segment", addr)
+	}
+	b := make([]byte, min(most, seg.Filesz-(addr-seg.Vaddr)))
+	if _, err := seg.ReadAt(b, int64(addr-seg.Vaddr)); err != nil {
+		return nil, err
+	}
+	return b, nil
 }

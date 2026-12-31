@@ -40,6 +40,10 @@ jobs:
       - run: go test ./internal/seed -run '^$' -fuzz '^FuzzVerifySig$' -fuzztime 30s
       - run: go test ./internal/seed -run '^$' -fuzz '^FuzzPack1$' -fuzztime 30s
       - run: go test ./internal/seed -run '^$' -fuzz '^FuzzCheckELFObject$' -fuzztime 30s
+      - run: go test ./internal/seed -run '^$' -fuzz '^FuzzReadELF$' -fuzztime 30s
+      - run: go test ./internal/seed -run '^$' -fuzz '^FuzzReadNeeds$' -fuzztime 30s
+      # Not in the test job: its race detector does not fit in the memory limit.
+      - run: go test ./internal/seed -count=1 -v -run '^TestReadELFBombsUnderAMemoryLimit$'
 
   # M5 (DESIGN.md): the native aarch64 rebuild needs a hosted arm64 runner. This
   # job says whether one takes jobs for this repository, and what it has.
