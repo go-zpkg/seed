@@ -243,6 +243,18 @@ func TestMeasureRequiresAddsWhatIsRunByName(t *testing.T) {
 	}
 }
 
+// Texinfo's scripts run awk and sed without a #! line that says so.
+func TestMeasureRequiresOfTexinfo(t *testing.T) {
+	dir := t.TempDir()
+	want := []string{"gnu.org/gawk", "gnu.org/sed"}
+	for _, project := range append([]string{"gnu.org/texinfo"}, want...) {
+		writeTarPack(t, dir, project, "1")
+	}
+	if got, err := measure(t, dir); err != nil || !reflect.DeepEqual(got["gnu.org/texinfo"], want) {
+		t.Errorf("texinfo requires %v, %v, want %v", got["gnu.org/texinfo"], err, want)
+	}
+}
+
 func TestMeasureRequiresRefusals(t *testing.T) {
 	lib := func(name string) packEntry {
 		return packEntry{name: name, mode: 0o755, data: loadable{}.String()}
@@ -259,18 +271,18 @@ func TestMeasureRequiresRefusals(t *testing.T) {
 			// share is not where a loader looks.
 			writeTarPack(t, dir, "ex.org/b", "1", lib("share/libx.so"))
 			writeTarPack(t, dir, "ex.org/a", "1", packEntry{name: "bin/a", mode: 0o755, data: loadable{needed: []string{"libx.so"}}.String()})
-		}, "ex.org/a: bin/a needs the library libx.so, which no package holds"},
+		}, `ex.org/a: bin/a needs the library libx.so, which no package holds`},
 		"library of two": {func(t *testing.T, dir string) {
 			writeTarPack(t, dir, "ex.org/b", "1", lib("lib/libx.so"))
 			writeTarPack(t, dir, "ex.org/c", "1", lib("lib64/libx.so"))
 			writeTarPack(t, dir, "ex.org/a", "1", packEntry{name: "bin/a", mode: 0o755, data: loadable{needed: []string{"libx.so"}}.String()})
-		}, "needs the library libx.so, which ex.org/b, ex.org/c all hold"},
+		}, `needs the library libx.so, which ex.org/b, ex.org/c all hold`},
 		"program of nobody": {func(t *testing.T, dir string) {
 			// the package holds a file of that name, but not where PATH looks.
 			writeTarPack(t, dir, "ex.org/a", "1",
 				packEntry{name: "bin/a", mode: 0o755, data: "#!/usr/bin/env perl\n"},
 				packEntry{name: "share/perl", mode: 0o644, data: "x"})
-		}, "ex.org/a: bin/a needs the program perl, which no package holds"},
+		}, `ex.org/a: bin/a needs the program perl, which no package holds`},
 		"interpreter path": {func(t *testing.T, dir string) {
 			writeTarPack(t, dir, "ex.org/a", "1", packEntry{name: "bin/a", mode: 0o755, data: "#!/usr/bin/perl -w\n"})
 		}, `bin/a: the interpreter line "#!/usr/bin/perl -w" is neither`},
@@ -291,7 +303,7 @@ func TestMeasureRequiresRefusals(t *testing.T) {
 		}, fmt.Sprintf("a loader name of %d bytes", maxShebang+1)},
 		"no section table": {func(t *testing.T, dir string) {
 			writeTarPack(t, dir, "ex.org/a", "1", packEntry{name: "bin/a", mode: 0o755, data: loadable{needed: []string{"libx.so"}, noSections: true}.String()})
-		}, "bin/a needs the library libx.so, which no package holds"},
+		}, `bin/a needs the library libx.so, which no package holds`},
 		"control character in a library name": {func(t *testing.T, dir string) {
 			writeTarPack(t, dir, "ex.org/a", "1", packEntry{name: "bin/a", mode: 0o755, data: loadable{needed: []string{"libx.so\nPACK ok"}}.String()})
 		}, `ex.org/a 1: bin/a: the library name "libx.so\nPACK ok" has a control character`},

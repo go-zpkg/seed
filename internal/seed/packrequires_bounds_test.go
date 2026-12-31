@@ -77,6 +77,42 @@ func TestMeasureRequiresFollowsLinks(t *testing.T) {
 	}
 }
 
+// A script outside the directories where programs run counts once a link in one of
+// them leads to it.
+func TestMeasureRequiresReadsLinkedScripts(t *testing.T) {
+	script := func(line string) packEntry {
+		return packEntry{name: "share/x.sh", mode: 0o755, data: line + "\n"}
+	}
+	link := packEntry{name: "bin/x", link: "../share/x.sh"}
+	for name, c := range map[string]struct {
+		entries []packEntry
+		want    []string
+		err     string
+	}{
+		"linked":              {[]packEntry{script("#!/usr/bin/env tool"), link}, []string{"ex.org/t"}, ""},
+		"through two links":   {[]packEntry{script("#!/usr/bin/env tool"), {name: "bin/x", link: "../share/y"}, {name: "share/y", link: "x.sh"}}, []string{"ex.org/t"}, ""},
+		"not linked":          {[]packEntry{script("#!/usr/bin/env tool")}, nil, ""},
+		"linked from share":   {[]packEntry{script("#!/usr/bin/env tool"), {name: "share/y", link: "x.sh"}}, nil, ""},
+		"shell":               {[]packEntry{script("#!/bin/sh"), link}, nil, ""},
+		"foreign":             {[]packEntry{script("#!/usr/bin/perl"), link}, nil, `bin/x: the interpreter line "#!/usr/bin/perl" is neither`},
+		"foreign, not linked": {[]packEntry{script("#!/usr/bin/perl")}, nil, ""},
+	} {
+		dir := t.TempDir()
+		writeTarPack(t, dir, "ex.org/t", "1", packEntry{name: "bin/tool", mode: 0o755, data: loadable{}.String()})
+		writeTarPack(t, dir, "ex.org/a", "1", c.entries...)
+		got, err := measure(t, dir)
+		if c.err != "" {
+			if err == nil || !strings.Contains(err.Error(), c.err) {
+				t.Errorf("%s: %v, want %q", name, err, c.err)
+			}
+			continue
+		}
+		if err != nil || len(got["ex.org/a"]) != len(c.want) || len(c.want) > 0 && !reflect.DeepEqual(got["ex.org/a"], c.want) {
+			t.Errorf("%s: got %v, %v, want %v", name, got["ex.org/a"], err, c.want)
+		}
+	}
+}
+
 // A package's own library, in a directory below lib that its programs name by
 // themselves, is its own; another package cannot count on it.
 func TestMeasureRequiresOfAPrivateLibrary(t *testing.T) {
@@ -149,6 +185,15 @@ func TestMeasureRequiresBoundsTheNames(t *testing.T) {
 	if err := n.readFile("bin/a", &tar.Header{Size: 1}, strings.NewReader(data)); err == nil || !strings.Contains(err.Error(), "bytes of names") {
 		t.Errorf("a needed library over the limit: %v", err)
 	}
+	// Kept for the links that may lead to it, whether or not it can be read.
+	// There is room for an empty name and no more: the text itself must count.
+	for _, line := range []string{"#!/usr/bin/env tool\n", "#!/usr/bin/perl\n"} {
+		n.names = maxNames - 64
+		h := &tar.Header{Size: int64(len(line)), Mode: 0o755}
+		if err := n.readFile("share/x.sh", h, strings.NewReader(line)); err == nil || !strings.Contains(err.Error(), "bytes of names") {
+			t.Errorf("%q over the limit: %v", line, err)
+		}
+	}
 }
 
 // drop removes the entries of a dynamic table that have the tag.
@@ -196,8 +241,42 @@ func table(k int) func([]elf.Dyn64) []elf.Dyn64 {
 	}
 }
 
+// load appends a loaded segment.
+func load(vaddr, filesz, memsz uint64) func([]elf.Prog64) []elf.Prog64 {
+	return func(progs []elf.Prog64) []elf.Prog64 {
+		return append(progs, elf.Prog64{Type: uint32(elf.PT_LOAD), Vaddr: vaddr, Filesz: filesz, Memsz: memsz})
+	}
+}
+
+// at moves what is loaded up by vaddr, then applies progs.
+func (l loadable) at(vaddr uint64, progs func([]elf.Prog64) []elf.Prog64) loadable {
+	l.progs = func(p []elf.Prog64) []elf.Prog64 {
+		for i := range p {
+			p[i].Vaddr += vaddr
+		}
+		return progs(p)
+	}
+	l.dyn = func(d []elf.Dyn64) []elf.Dyn64 {
+		for i := range d {
+			if d[i].Tag == int64(elf.DT_STRTAB) {
+				d[i].Val += vaddr
+			}
+		}
+		return d
+	}
+	return l
+}
+
+// entry puts one more entry at the head of a dynamic table.
+func entry(tag elf.DynTag, val uint64) func([]elf.Dyn64) []elf.Dyn64 {
+	return func(dyn []elf.Dyn64) []elf.Dyn64 {
+		return append([]elf.Dyn64{{Tag: int64(tag), Val: val}}, dyn...)
+	}
+}
+
 func TestReadELFRefusesWhatTheLoaderCannotRead(t *testing.T) {
 	x := []string{"libx.so"}
+	const shared = "is in a loaded segment that shares a page with another"
 	for name, c := range map[string]struct {
 		file loadable
 		want string
@@ -217,6 +296,14 @@ func TestReadELFRefusesWhatTheLoaderCannotRead(t *testing.T) {
 			p[0].Vaddr, p[1].Filesz, p[1].Memsz = 1<<20, 1<<21, 1<<21
 			return p
 		}}, "the dynamic segment: EOF"},
+		"shared page":                    {loadable{needed: x, progs: load(0xff0, 1, 1)}, shared},
+		"page shared in memory":          {loadable{needed: x}.at(0x1000, load(0, 1, 0x1001)), shared},
+		"page shared by the file":        {loadable{needed: x}.at(0x1000, load(0, 0x1001, 1)), shared},
+		"segment past the end of memory": {loadable{needed: x, progs: load(^uint64(0), 0, 2)}, shared},
+		"filter":                         {loadable{needed: x, dyn: entry(elf.DT_FILTER, 1)}, "with the entry DT_FILTER, which is not supported"},
+		"auxiliary filter":               {loadable{needed: x, dyn: entry(elf.DT_AUXILIARY, 1)}, "with the entry DT_AUXILIARY, which is not supported"},
+		"audit":                          {loadable{needed: x, dyn: entry(elf.DT_AUDIT, 1)}, "with the entry DT_AUDIT, which is not supported"},
+		"audit of dependencies":          {loadable{needed: x, dyn: entry(elf.DT_DEPAUDIT, 1)}, "with the entry DT_DEPAUDIT, which is not supported"},
 	} {
 		if err := readOne(t, strings.NewReader(c.file.String())); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want %q", name, err, c.want)
@@ -236,8 +323,14 @@ func TestReadELFRefusesAnUnknownClass(t *testing.T) {
 func TestReadELFAcceptsTheLimits(t *testing.T) {
 	long := strings.Repeat("l", maxSoname)
 	for name, f := range map[string]loadable{
-		"segments": {needed: []string{long}, progs: notes(maxSegments)},
-		"table":    {needed: []string{long}, dyn: table(maxDynamic / 16)},
+		"segments":                   {needed: []string{long}, progs: notes(maxSegments)},
+		"table":                      {needed: []string{long}, dyn: table(maxDynamic / 16)},
+		"fixed address":              {needed: []string{long}, typ: elf.ET_EXEC},
+		"last string table":          {needed: []string{long}, dyn: entry(elf.DT_STRTAB, 1<<40)},
+		"loaded higher":              loadable{needed: []string{long}}.at(0x1000, notes(0)),
+		"segment on the page after":  {needed: []string{long}, progs: load(0x1000, 1, 1)},
+		"segment on the page before": loadable{needed: []string{long}}.at(0x1000, load(0, 0x1000, 0x1000)),
+		"empty segment":              {needed: []string{long}, progs: load(0x10, 0, 0)},
 	} {
 		n := newPackNeeds()
 		if err := n.readELF("bin/a", strings.NewReader(f.String())); err != nil {
@@ -449,6 +542,7 @@ func FuzzReadNeeds(f *testing.F) {
 			return
 		}
 		n.offer()
+		_ = n.linkedScripts() // a refusal is as good an answer as any here
 		for lib := range n.libs {
 			if !n.own[lib] {
 				t.Errorf("offers %q, which it does not have", lib)

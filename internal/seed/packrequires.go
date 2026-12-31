@@ -9,8 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"math"
 	"os"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -48,7 +51,7 @@ var ranByName = map[string][]string{
 	"gnu.org/gcc":      {"gnu.org/binutils", "gnu.org/gcc/libstdcxx", "gnu.org/glibc"},
 	"gnu.org/glibc":    {"kernel.org/linux-headers"},
 	"gnu.org/libtool":  {"gnu.org/coreutils", "gnu.org/grep", "gnu.org/sed"},
-	"gnu.org/texinfo":  {"gnu.org/gawk"},
+	"gnu.org/texinfo":  {"gnu.org/gawk", "gnu.org/sed"},
 }
 
 // packNeeds is what one tarball offers and asks for.
@@ -62,13 +65,15 @@ type packNeeds struct {
 	files map[string]bool   // every regular file -> it is a shared library
 	links map[string]string // every link -> the path it leads to
 	names int               // see spend
+
+	scripts map[string]script // the executable scripts outside runDirs
 }
 
 func newPackNeeds() *packNeeds {
 	return &packNeeds{
 		own: map[string]bool{}, libs: map[string]bool{}, programs: map[string]bool{},
 		needLib: map[string]string{}, needProg: map[string]string{},
-		files: map[string]bool{}, links: map[string]string{},
+		files: map[string]bool{}, links: map[string]string{}, scripts: map[string]script{},
 	}
 }
 
@@ -92,6 +97,9 @@ func MeasureRequires(packs []PackFile) (map[string][]string, error) {
 			return nil, fmt.Errorf("%s %s: %w", p.Project, p.Version, err)
 		}
 		n.offer()
+		if err := n.linkedScripts(); err != nil {
+			return nil, fmt.Errorf("%s %s: %w", p.Project, p.Version, err)
+		}
 		needs[p.Project] = n
 	}
 	libs, programs := map[string][]string{}, map[string][]string{}
@@ -263,16 +271,23 @@ func (n *packNeeds) offer() {
 	}
 }
 
-// resolve follows the links of the package from rel to a file, and says whether
-// that file is a shared library. ok is false when there is no file at the end.
+// resolve says whether the file that rel leads to is a shared library. ok is
+// false when there is no file at the end.
 func (n *packNeeds) resolve(rel string) (shared, ok bool) {
+	shared, ok = n.files[n.follow(rel)]
+	return shared, ok
+}
+
+// follow is the file that rel leads to through the links of the package, or ""
+// when there is none.
+func (n *packNeeds) follow(rel string) string {
 	for range maxLinks {
-		if shared, ok := n.files[rel]; ok {
-			return shared, true
+		if _, ok := n.files[rel]; ok {
+			return rel
 		}
 		rel = n.links[rel]
 	}
-	return false, false
+	return ""
 }
 
 // runDirs are the directories a package's scripts are run from. Elsewhere the
@@ -308,6 +323,41 @@ func (n *packNeeds) readFile(rel string, h *tar.Header, r io.Reader) error {
 		}
 		if program != "" {
 			n.needProg[program] = rel
+		}
+	case h.Mode&0o111 != 0 && bytes.HasPrefix(head, []byte("#!")):
+		// Not run from here, unless a link says so: see linkedScripts.
+		program, err := interpreter(head, h.Size > int64(k))
+		n.scripts[rel] = script{program, err}
+		if err != nil {
+			return n.spend(err.Error())
+		}
+		return n.spend(program)
+	}
+	return nil
+}
+
+// script is what interpreter says of an executable script outside runDirs.
+type script struct {
+	program string
+	err     error
+}
+
+// linkedScripts records what the scripts outside runDirs ask for when a link in
+// one of runDirs leads to them.
+func (n *packNeeds) linkedScripts() error {
+	for _, rel := range slices.Sorted(maps.Keys(n.links)) { // errors do not move
+		if !runDirs[top(rel)] {
+			continue
+		}
+		s, ok := n.scripts[n.follow(rel)]
+		if !ok {
+			continue
+		}
+		if s.err != nil {
+			return fmt.Errorf("%s: %w", rel, s.err)
+		}
+		if s.program != "" {
+			n.needProg[s.program] = rel
 		}
 	}
 	return nil
@@ -475,6 +525,10 @@ func neededLibraries(f *elf.File) ([]string, error) {
 			names = append(names, v)
 		case elf.DT_STRTAB:
 			strtab, hasStrtab = v, true // the loader keeps the last one too
+		case elf.DT_FILTER, elf.DT_AUXILIARY, elf.DT_AUDIT, elf.DT_DEPAUDIT:
+			// Each names a library the loader opens as well. No package has one, so
+			// they are refused, not read.
+			return nil, fmt.Errorf("a dynamic segment with the entry %v, which is not supported", elf.DynTag(value(table)))
 		}
 	}
 	if !ended {
@@ -503,7 +557,7 @@ func neededLibraries(f *elf.File) ([]string, error) {
 // is refused: what the program would read there is not decided by the file.
 func mapped(f *elf.File, addr, most uint64) ([]byte, error) {
 	var seg *elf.Prog
-	for _, p := range f.Progs {
+	for _, p := range f.Progs { // the segment whose bytes are at addr
 		if p.Type != elf.PT_LOAD || addr < p.Vaddr || addr-p.Vaddr >= p.Filesz {
 			continue
 		}
@@ -515,9 +569,42 @@ func mapped(f *elf.File, addr, most uint64) ([]byte, error) {
 	if seg == nil {
 		return nil, fmt.Errorf("the address %#x is in no loaded segment", addr)
 	}
+	for _, p := range f.Progs {
+		if p != seg && p.Type == elf.PT_LOAD && sharePage(p, seg) {
+			return nil, fmt.Errorf("the address %#x is in a loaded segment that shares a page with another", addr)
+		}
+	}
 	b := make([]byte, min(most, seg.Filesz-(addr-seg.Vaddr)))
 	if _, err := seg.ReadAt(b, int64(addr-seg.Vaddr)); err != nil {
 		return nil, err
 	}
 	return b, nil
+}
+
+// pageSize is the smallest page of the platforms seed1 is built for. Linkers
+// align segments for the largest, so no program they write shares one.
+const pageSize = 4096
+
+// sharePage says whether two segments take up a common page. The kernel maps
+// whole pages, and the segment mapped last hides what the other had there, even
+// at addresses that neither of the two program headers covers.
+func sharePage(p, q *elf.Prog) bool {
+	pFirst, pLast, pAny := pages(p)
+	qFirst, qLast, qAny := pages(q)
+	return pAny && qAny && pFirst <= qLast && qFirst <= pLast
+}
+
+// pages is the first and the last page of p in memory; ok is false when it has
+// none. A segment that runs past the end of the address space counts as being
+// everywhere.
+func pages(p *elf.Prog) (first, last uint64, ok bool) {
+	size := max(p.Memsz, p.Filesz)
+	if size == 0 {
+		return 0, 0, false
+	}
+	end := p.Vaddr + size - 1
+	if end < p.Vaddr {
+		return 0, math.MaxUint64, true
+	}
+	return p.Vaddr / pageSize, end / pageSize, true
 }
