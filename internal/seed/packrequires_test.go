@@ -141,7 +141,13 @@ func measure(t *testing.T, dir string) (got map[string][]string, err error) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A package that cannot be read is an error, never a crash.
+	return measurePacks(t, packs)
+}
+
+// measurePacks reports a crash as a failure: a package that cannot be read is
+// an error, never a panic.
+func measurePacks(t *testing.T, packs []PackFile) (got map[string][]string, err error) {
+	t.Helper()
 	defer func() {
 		if r := recover(); r != nil {
 			t.Errorf("MeasureRequires panicked: %v", r)
@@ -152,7 +158,7 @@ func measure(t *testing.T, dir string) (got map[string][]string, err error) {
 
 // The error of a package that cannot be opened is the one of the open.
 func TestMeasureRequiresOfAMissingFile(t *testing.T) {
-	got, err := MeasureRequires([]PackFile{{Project: "ex.org/a", Version: "1", Path: filepath.Join(t.TempDir(), "v1.tar.gz")}})
+	got, err := measurePacks(t, []PackFile{{Project: "ex.org/a", Version: "1", Path: filepath.Join(t.TempDir(), "v1.tar.gz")}})
 	if !errors.Is(err, fs.ErrNotExist) || got != nil {
 		t.Errorf("got %v, %v, want fs.ErrNotExist", got, err)
 	}
