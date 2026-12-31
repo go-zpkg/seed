@@ -18,10 +18,10 @@ const (
 
 func TestMarshalOrder(t *testing.T) {
 	l := &PackLock{Version: 1, Registry: "oci://r/x", Key: "K", Source: testSource, Artifacts: []PackLockItem{
-		{"b", "1", "linux/x86-64", dg},
-		{"a", "2", "linux/x86-64", dg},
-		{"a", "1", "linux/x86-64", dg},
-		{"a", "1", "linux/arm64", dg},
+		{"b", "1", "linux/x86-64", dg, []string{}},
+		{"a", "2", "linux/x86-64", dg, []string{}},
+		{"a", "1", "linux/x86-64", dg, []string{}},
+		{"a", "1", "linux/arm64", dg, []string{}},
 	}}
 	b, err := l.Marshal()
 	if err != nil {
@@ -105,7 +105,7 @@ func TestListPacksUndigestable(t *testing.T) {
 
 // A consumer builds paths from the names of a lock.
 func TestValidateRefusesUnusableNames(t *testing.T) {
-	good := PackLockItem{"gnu.org/gcc", "15.2.0", "linux/x86-64", dg}
+	good := PackLockItem{"gnu.org/gcc", "15.2.0", "linux/x86-64", dg, []string{}}
 	check := func(it PackLockItem) error {
 		l := &PackLock{Version: 1, Registry: "oci://r/x", Key: "K", Source: testSource, Artifacts: []PackLockItem{it}}
 		return l.Validate()
@@ -126,14 +126,14 @@ func TestValidateRefusesUnusableNames(t *testing.T) {
 
 func TestPublishPacksRecipeNotWritable(t *testing.T) {
 	dir := t.TempDir()
-	writePack(t, dir, "x", "1", "a")
+	writeTarPack(t, dir, "x", "1")
 	// a directory where the recipe file goes.
 	if err := os.Mkdir(filepath.Join(dir, "x", "v1.tar.gz.recipe"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	lock, err := PublishPacks(dir, "linux/x86-64", "oci://r/x", "K", testSource,
 		func(PackFile, string) error { t.Fatal("published without a recipe"); return nil })
-	if err == nil || lock != nil {
+	if err == nil || !strings.Contains(err.Error(), "v1.tar.gz.recipe") || lock != nil {
 		t.Fatalf("want a write error and no lock, got %v %v", lock, err)
 	}
 }

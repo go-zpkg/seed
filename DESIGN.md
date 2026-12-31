@@ -170,7 +170,27 @@ signs and publishes each tarball with `zpkb publish` to
 compares it with the local tarball's, and writes `seed.lock`:
 
     {"version":1,"registry":"oci://...","key":"<public key>","source":"<image@digest>",
-     "artifacts":[{"project":"gnu.org/gcc","version":"15.2.0","platform":"linux/x86-64","digest":"sha256:..."}]}
+     "artifacts":[{"project":"gnu.org/gcc","version":"15.2.0","platform":"linux/x86-64","digest":"sha256:...",
+                   "requires":["gnu.org/binutils","gnu.org/gcc/libstdcxx","gnu.org/glibc"]}]}
+
+`requires` names the projects an artifact needs at run time, and is always
+present, `[]` included. The recipes cannot answer that for the seed: they describe
+other builds (the bison recipe requires gettext `^1`, and the seed has 0.26), so
+under a lock the lock is the whole dependency graph. `internal/seed/packrequires.go`
+measures it from the packed files before anything is published: the libraries and
+the loader an ELF file names, wherever it is, and the interpreter of a script in
+`bin`, `sbin` or `libexec`. A need that no package of the set provides stops the
+run. Libraries are read as the loader reads them, from the segments of the file and
+not from its sections, and a name counts as a library only if it leads to one.
+
+The measure has limits, and a consumer has nothing else to go by. A library opened
+with `dlopen` is not seen. Programs run by name cannot be read from a file, so
+`ranByName` lists by hand those we know of (autoconf runs m4, gcc runs as and ld);
+one that is missing from that table is missing from the lock. libtool's compiler and
+linker are not in it: they are the caller's choice.
+
+Cycles are allowed: glibc's scripts need bash, and bash needs glibc. A project that
+another one requires is listed in one version per platform.
 
 The lock names no registry that is trusted by itself: a consumer is to accept an
 artifact only if its (project, version, platform, digest) is in the lock and its
@@ -184,7 +204,11 @@ libtool, help2man and pkg-config, and its perl (5.42.0) is outside the `~5.44`
 that zpkb requires. A lock cut from seed1 alone therefore refuses every build
 with "the seed.lock does not list this artifact". `seed1/tools.sh` builds the
 missing tools, perl 5.44.0 and texinfo 7.3 on a copy of the seed1 image, and
-`seed1-tools.yml` publishes the result as its own image, `-tools-r1`.
+`seed1-tools.yml` publishes the result as its own image, `-tools-r2`.
+The first one, `-tools-r1`, was rebuilt identically by its own `repro` job, yet its
+libtool package differs from a build on another machine: libtool's configure derives
+`max_cmd_len` from the stack limit of the host and writes it into the script. Since
+r2 `tools.sh` gives that value; two builds, under 8 MiB and 16 MiB stacks, are equal.
 
 - One image, one lock: a lock has one `source`. The `tools` image contains all of
   seed1, so its lock covers everything and no consumer has to merge two.
@@ -556,7 +580,7 @@ so does a registry that cannot say. The mirror and seed1-sources keep
 `--no-overwrite`, which refuses any existing tag. Published tags are never moved
 and never deleted. So the images `seed1/*.sh` changes carry a revision at the end
 of the tag, `SEED1_REV` in the workflows: `-seed1-r2`, `-seed2-r2`, `-seed3-r2`,
-`-cross-aarch64-r2`, `-stage2-aarch64-r2`, `-seed1-aarch64-r2`. The `-tools-r1`
+`-cross-aarch64-r2`, `-stage2-aarch64-r2`, `-seed1-aarch64-r2`. The `-tools-r2`
 image has its own, `TOOLS_REV`. A change that
 changes one of them bumps the revision in the same PR, in every workflow that
 names it (`TestWorkflowTagsCarryTheRevision` refuses a disagreement or a tag left

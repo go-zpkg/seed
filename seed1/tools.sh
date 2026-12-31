@@ -182,11 +182,16 @@ automake_() {
 # of libtool also has the places of gcc's start files: it asks gcc for them instead,
 # and leaves gcc's own library directories to gcc. What still names /usr is not the
 # prefix: Solaris directories after $PATH, and lines for cygwin and darwin hosts.
+# The longest command line is given, not measured: configure derives it from the stack
+# limit of the machine that builds, and writes it into the script. 1572864 is what it
+# finds under the usual 8 MiB limit, three quarters of ARG_MAX.
 libtool_() {
 	local solaris='^[0-9]+: +func_path_progs "(sed gsed|grep ggrep)" func_check_prog_(sed|grep) "\$PATH:/usr/xpg4/bin"$'
 	gnu libtool-2.6.2 libtool-2.6.2.tar.xz CC=gcc LD=ld NM="nm -B" \
 		ac_cv_path_lt_DD=dd ac_cv_path_SED=sed ac_cv_path_GREP=grep \
-		ac_cv_path_EGREP="grep -E" ac_cv_path_FGREP="grep -F"
+		ac_cv_path_EGREP="grep -E" ac_cv_path_FGREP="grep -F" \
+		lt_cv_sys_max_cmd_len=1572864
+	grep -x 'max_cmd_len=1572864' /usr/bin/libtool
 	sed -i -e 's|^\( *\)prefix="/usr"$|\1prefix=$(readlink -f -- "$0"); prefix=${prefix%/bin/*}|' \
 		-e 's|^\( *[a-z]*dir=\)"/usr/|\1"$prefix/|' /usr/bin/libtoolize
 	only /usr/bin/libtoolize "^1:#!|$solaris"

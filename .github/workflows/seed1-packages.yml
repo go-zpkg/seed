@@ -48,7 +48,7 @@ env:
   # The revision of the seed1 images (the same as in seed1.yml, see there).
   SEED1_REV: r2
   # The revision of the tools image (the same as in seed1-tools.yml, see there).
-  TOOLS_REV: r1
+  TOOLS_REV: r2
   # A released zpkb; bumped by a reviewed PR, never floating.
   ZPKB_VERSION: v0.157.1
 
