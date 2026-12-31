@@ -16,7 +16,7 @@ func TestMarshalRefusesEncoderFailure(t *testing.T) {
 	l := &PackLock{
 		Version: PackLockVersion, Registry: "oci://r", Key: "k",
 		Source:    "r@sha256:" + hex64,
-		Artifacts: []PackLockItem{{"p", "1", "linux/x86-64", "sha256:" + hex64}},
+		Artifacts: []PackLockItem{{"p", "1", "linux/x86-64", "sha256:" + hex64, []string{}}},
 	}
 	b, err := l.Marshal()
 	if !errors.Is(err, boom) || b != nil {

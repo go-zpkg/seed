@@ -1,7 +1,10 @@
 package seed
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,8 +24,8 @@ func writePack(t *testing.T, dir, proj, ver, body string) {
 
 func TestPublishPacksLock(t *testing.T) {
 	dir := t.TempDir()
-	writePack(t, dir, "gnu.org/gcc", "15.2.0", "a")
-	writePack(t, dir, "gnu.org/bash", "5.2.15", "b")
+	writeTarPack(t, dir, "gnu.org/make", "4.2.1", packEntry{name: "bin/make", mode: 0o755, data: "#!/usr/bin/env bash\n"})
+	writeTarPack(t, dir, "gnu.org/bash", "5.2.15", packEntry{name: "bin/bash", mode: 0o755, data: "x"})
 	var got []string
 	lock, err := PublishPacks(dir, "linux/x86-64", "oci://r/x", "KEY", testSource, func(p PackFile, recipe string) error {
 		b, err := os.ReadFile(recipe)
@@ -38,14 +41,28 @@ func TestPublishPacksLock(t *testing.T) {
 	if len(got) != 2 || len(lock.Artifacts) != 2 {
 		t.Fatalf("published %v, lock %v", got, lock.Artifacts)
 	}
-	// sha256("a")
-	want := "sha256:ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"
+	tarball, err := os.ReadFile(filepath.Join(dir, "gnu.org", "make", "v4.2.1.tar.gz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("sha256:%x", sha256.Sum256(tarball))
 	b, err := lock.Marshal()
 	if err != nil || !strings.Contains(string(b), want) {
 		t.Fatalf("marshal: %v\n%s", err, b)
 	}
-	if strings.Index(string(b), "gnu.org/bash") > strings.Index(string(b), "gnu.org/gcc") {
+	if strings.Index(string(b), `"project": "gnu.org/bash"`) > strings.Index(string(b), `"project": "gnu.org/make"`) {
 		t.Error("entries are not sorted")
+	}
+	// What a package needs is written, and so is that it needs nothing.
+	var read PackLock
+	if err := json.Unmarshal(b, &read); err != nil {
+		t.Fatal(err)
+	}
+	if r := read.Artifacts[0].Requires; r == nil || len(r) != 0 {
+		t.Errorf("bash requires %#v, want []", r)
+	}
+	if r := read.Artifacts[1].Requires; len(r) != 1 || r[0] != "gnu.org/bash" {
+		t.Errorf("make requires %v, want gnu.org/bash", r)
 	}
 	// A second run over the same directory still lists only the tarballs.
 	if _, err := ListPacks(dir); err != nil {
@@ -55,7 +72,7 @@ func TestPublishPacksLock(t *testing.T) {
 
 func TestPublishPacksNoLockOnFailure(t *testing.T) {
 	dir := t.TempDir()
-	writePack(t, dir, "gnu.org/gcc", "15.2.0", "a")
+	writeTarPack(t, dir, "gnu.org/make", "4.2.1")
 	boom := errors.New("boom")
 	lock, err := PublishPacks(dir, "linux/x86-64", "oci://r/x", "K", testSource, func(PackFile, string) error { return boom })
 	if lock != nil || !errors.Is(err, boom) {
@@ -63,10 +80,21 @@ func TestPublishPacksNoLockOnFailure(t *testing.T) {
 	}
 }
 
+// Packages whose needs cannot be told publish nothing.
+func TestPublishPacksMeasuresBeforePublishing(t *testing.T) {
+	dir := t.TempDir()
+	writeTarPack(t, dir, "gnu.org/make", "4.2.1", packEntry{name: "bin/make", mode: 0o755, data: "#!/usr/bin/env bash\n"})
+	lock, err := PublishPacks(dir, "linux/x86-64", "oci://r/x", "K", testSource,
+		func(PackFile, string) error { t.Error("published"); return nil })
+	if lock != nil || err == nil || !strings.Contains(err.Error(), "needs the program bash, which no package holds") {
+		t.Fatalf("lock=%v err=%v", lock, err)
+	}
+}
+
 // A lock that could not be written is refused before anything is published.
 func TestPublishPacksRefusesBadLockBeforePublishing(t *testing.T) {
 	dir := t.TempDir()
-	writePack(t, dir, "gnu.org/gcc", "15.2.0", "a")
+	writeTarPack(t, dir, "gnu.org/make", "4.2.1")
 	n := 0
 	count := func(PackFile, string) error { n++; return nil }
 	if _, err := PublishPacks(dir, "linux/x86-64", "ghcr.io/not-oci", "K", testSource, count); err == nil {
@@ -86,7 +114,7 @@ func TestPublishPacksRefusesBadLockBeforePublishing(t *testing.T) {
 
 func TestWriteLock(t *testing.T) {
 	ok := &PackLock{Version: 1, Registry: "oci://r/x", Key: "K", Source: testSource, Artifacts: []PackLockItem{
-		{"p", "1", "linux/x86-64", "sha256:" + strings.Repeat("a", 64)},
+		{"p", "1", "linux/x86-64", "sha256:" + strings.Repeat("a", 64), []string{}},
 	}}
 	path := filepath.Join(t.TempDir(), "seed.lock")
 	if err := WriteLock(path, ok); err != nil {
@@ -130,7 +158,7 @@ func TestListPacksRefusals(t *testing.T) {
 
 func TestPackLockValidate(t *testing.T) {
 	ok := PackLock{Version: 1, Registry: "oci://r/x", Key: "K", Source: testSource, Artifacts: []PackLockItem{
-		{"p", "1", "linux/x86-64", "sha256:" + strings.Repeat("a", 64)},
+		{"p", "1", "linux/x86-64", "sha256:" + strings.Repeat("a", 64), []string{}},
 	}}
 	if err := ok.Validate(); err != nil {
 		t.Fatal(err)
@@ -163,6 +191,62 @@ func TestPackLockValidate(t *testing.T) {
 	}
 }
 
+// The requirements are the whole graph a consumer follows, so one that is
+// missing, or that leads out of the lock, is refused by name.
+func TestPackLockValidateRequires(t *testing.T) {
+	h := "sha256:" + strings.Repeat("a", 64)
+	lock := func(requires []string) *PackLock {
+		return &PackLock{Version: 1, Registry: "oci://r/x", Key: "K", Source: testSource, Artifacts: []PackLockItem{
+			{"a", "1", "linux/x86-64", h, requires},
+			{"b", "1", "linux/x86-64", h, []string{"a"}}, // a cycle is no mistake
+			{"c", "1", "linux/x86-64", h, []string{}},
+			{"d", "1", "linux/arm64", h, []string{}},
+		}}
+	}
+	if err := lock([]string{"c", "b"}).Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for want, requires := range map[string][]string{
+		"has no requires ([] when it needs nothing)": nil,
+		"requires itself":  {"b", "a"},
+		"requires b twice": {"b", "c", "b"},
+		`requires "x", which the lock does not list for linux/x86-64`:   {"x"},
+		`requires "d", which the lock does not list for linux/x86-64`:   {"d"},
+		`requires "b 1", which the lock does not list for linux/x86-64`: {"b 1"},
+	} {
+		if err := lock(requires).Validate(); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v: %v, want %q", requires, err, want)
+		}
+	}
+}
+
+// Marshal sorts what it writes and leaves the lock it was given alone.
+func TestPackLockMarshalSortsRequires(t *testing.T) {
+	h := "sha256:" + strings.Repeat("a", 64)
+	l := &PackLock{Version: 1, Registry: "oci://r/x", Key: "K", Source: testSource, Artifacts: []PackLockItem{
+		{"a", "1", "linux/x86-64", h, []string{"c", "b"}},
+		{"b", "1", "linux/x86-64", h, []string{}},
+		{"c", "1", "linux/x86-64", h, []string{}},
+	}}
+	b, err := l.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var read PackLock
+	if err := json.Unmarshal(b, &read); err != nil {
+		t.Fatal(err)
+	}
+	if r := read.Artifacts[0].Requires; len(r) != 2 || r[0] != "b" || r[1] != "c" {
+		t.Errorf("written requires %v", r)
+	}
+	if strings.Contains(string(b), "null") {
+		t.Errorf("a null was written:\n%s", b)
+	}
+	if r := l.Artifacts[0].Requires; r[0] != "c" {
+		t.Errorf("the caller's list was reordered: %v", r)
+	}
+}
+
 // An empty field and a malformed one are different mistakes: each refusal says
 // which, for each of the three fields.
 func TestPackLockValidateNamesTheBadField(t *testing.T) {
@@ -185,7 +269,7 @@ func TestPackLockValidateNamesTheBadField(t *testing.T) {
 	for field, set := range fields {
 		for value, want := range bad {
 			l := PackLock{Version: 1, Registry: "oci://r/x", Key: "K", Source: testSource, Artifacts: []PackLockItem{
-				{"p", "1", "linux/x86-64", "sha256:" + strings.Repeat("a", 64)},
+				{"p", "1", "linux/x86-64", "sha256:" + strings.Repeat("a", 64), []string{}},
 			}}
 			set(&l.Artifacts[0], value)
 			if err := l.Validate(); err == nil || !strings.Contains(err.Error(), want) {

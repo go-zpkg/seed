@@ -18,7 +18,8 @@ func packsPublishCmd(getenv func(string) string, pin string) *cobra.Command {
 		Use:   "publish-packs",
 		Short: "publish the pack1 tarballs with zpkb and write seed.lock",
 		Long: "Runs `zpkb publish --sign` on every <project>/v<version>.tar.gz under --dir, then\n" +
-			"writes --lock-out: the registry, the public key and the sha256 of every artifact.\n" +
+			"writes --lock-out: the registry, the public key and, for every artifact, its sha256\n" +
+			"and the projects it requires at run time, measured from the files it holds.\n" +
 			"The signing key is read from the file --sign-key, never from the environment. The lock\n" +
 			"is written only when every publish succeeded and the registry serves, for each\n" +
 			"artifact, the digest the lock names.",

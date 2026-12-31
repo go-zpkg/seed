@@ -13,9 +13,10 @@ cross-built from that fixed point, with gcc then rebuilt natively on arm.
 aarch64 has no fixed point of its own yet. The first part of M6 is published
 too: the x86_64 seed1 as 26 signed zpkg packages (see "Package visibility").
 The base tools that seed1 lacks and package recipes expect (autoconf, automake,
-libtool, help2man, pkg-config, newer perl and texinfo) have their build and
-workflow here (see "seed1-tools" below) but are not published yet. What remains
-of M6: publishing them, building the go-zpkg packages from this seed (those
+libtool, help2man, pkg-config, newer perl and texinfo) are built here too (see
+"seed1-tools" below); their first revision is published, as an image and as
+packages. What remains of M6: publishing the second revision, with a lock that
+says what each package requires, building the go-zpkg packages from this seed (those
 distributed today are not), removing the go-pkgx staging, and a gate that
 refuses go-pkgx as a source.
 
@@ -51,10 +52,10 @@ verifies its signature.
 | `ghcr.io/go-zpkg/seed0:lb-<commit>-cross-aarch64-<rev>` | M5: x86_64 root with a cross-built aarch64 sysroot in `/seed1/sysroot` |
 | `ghcr.io/go-zpkg/seed0:lb-<commit>-stage2-aarch64-<rev>` | M5: the same, after the stage that makes the sysroot self-hosting |
 | `ghcr.io/go-zpkg/seed0:lb-<commit>-seed1-aarch64-<rev>` | M5: the aarch64 tree with gcc and the build tools rebuilt natively on an arm runner, as the root of the image (`linux/arm64`); glibc, binutils and the base userland are the cross-built ones |
-| `ghcr.io/go-zpkg/seed1-tools-sources:<tag>` | M6, not published yet: the seven upstream tarballs of the build tools added to seed1, with their signatures, keys and pin list |
-| `ghcr.io/go-zpkg/seed0:lb-<commit>-tools-<rev>` | M6, not published yet: the x86_64 seed1 image plus those tools, as the root of the image |
+| `ghcr.io/go-zpkg/seed1-tools-sources:<tag>` | M6: the seven upstream tarballs of the build tools added to seed1, with their signatures, keys and pin list |
+| `ghcr.io/go-zpkg/seed0:lb-<commit>-tools-<rev>` | M6: the x86_64 seed1 image plus those tools, as the root of the image |
 
-`<rev>` is `SEED1_REV` in the workflows (`r2`), and `TOOLS_REV` (`r1`) for the
+`<rev>` is `SEED1_REV` in the workflows (`r2`), and `TOOLS_REV` (`r2`) for the
 `-tools-` image: a change to `seed1/*.sh` that changes an image bumps its
 revision, because a published tag is never moved nor deleted.
 The images of the first revision have tags without it (`lb-<commit>-seed1`, ...)
@@ -251,7 +252,8 @@ the seed1 image plus the build tools it lacks (next section):
 - `seedtool image publish-packs` publishes each tarball with `zpkb publish`,
   signed with the go-zpkg key, into `oci://ghcr.io/go-zpkg/seed1-packages`, and
   writes `seed.lock`: the registry, the trusted public key, the digest of the
-  image the tarballs were cut from, and the digest of every artifact. The
+  image the tarballs were cut from, and, for every artifact, its digest and the
+  projects it requires at run time (`requires`), measured from its files. The
   image is part of each artifact's build identity, so a package cut from another
   image gets a tag of its own, even with the same bytes, and consumers find it by
   its digest. Publishing the same image again reuses the tags: the same bytes are
@@ -305,8 +307,10 @@ published sources and verifies them again.
 The manual workflow `seed1-tools.yml` (input `seed1-digest`, main only) publishes
 the sources if their tag is absent, builds the tools with no network, publishes
 the signed image with its provenance, then builds it a second time in the `repro`
-job and compares. It has not run yet. Two builds on one machine gave the same
-files and metadata (modification times were not compared).
+job and compares. Run 52840096850 published revision `r1`, and its `repro` job
+rebuilt the image identically. A build on another machine differed in one line of
+`bin/libtool`, a length its configure derives from the host's stack limit; `r2`
+fixes that value.
 
 ### seed2, seed3 and the fixed point (M4)
 

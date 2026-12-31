@@ -1,6 +1,9 @@
 package main
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"errors"
 	"io/fs"
 	"net/http"
@@ -200,10 +203,26 @@ func TestPack1CommandCorruptLayer(t *testing.T) {
 	}
 }
 
+// packTarball is the one package of packsDir: publishing reads what it needs.
+func packTarball(t *testing.T) string {
+	t.Helper()
+	var b bytes.Buffer
+	zw := gzip.NewWriter(&b)
+	tw := tar.NewWriter(zw)
+	err := tw.WriteHeader(&tar.Header{Name: "gnu.org/make/v4.2.1/bin/make", Mode: 0o755, Size: 1, Typeflag: tar.TypeReg})
+	if err == nil {
+		_, err = tw.Write([]byte("x"))
+	}
+	if err := errors.Join(err, tw.Close(), zw.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
 func packsDir(t *testing.T) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "packs")
-	put(t, filepath.Join(dir, "gnu.org", "gcc", "v15.2.0.tar.gz"), "tarball")
+	put(t, filepath.Join(dir, "gnu.org", "make", "v4.2.1.tar.gz"), packTarball(t))
 	return dir
 }
 
@@ -239,7 +258,7 @@ func TestPublishPacksCommand(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ref, err := name.NewTag(strings.TrimPrefix(to, "oci://") + "/gnu.org/gcc:15.2.0-habc")
+		ref, err := name.NewTag(strings.TrimPrefix(to, "oci://") + "/gnu.org/make:4.2.1-habc")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -258,7 +277,7 @@ func TestPublishPacksCommand(t *testing.T) {
 	for name, k := range map[string]string{"other": other, "absent": filepath.Join(t.TempDir(), "none")} {
 		l := filepath.Join(t.TempDir(), "seed.lock")
 		_, err := noPanic(t, pin, argsWith(k, packsDir(t), l, no)...)
-		if err == nil || strings.Contains(err.Error(), "publish gnu.org/gcc") {
+		if err == nil || strings.Contains(err.Error(), "publish gnu.org/make") {
 			t.Errorf("%s key: err = %v", name, err)
 		}
 		if _, err := os.Stat(l); err == nil {
@@ -279,7 +298,7 @@ func TestPublishPacksCommand(t *testing.T) {
 	if _, err := os.Stat(lock); err == nil {
 		t.Error("a lock was written for bytes the registry does not serve")
 	}
-	serve("tarball")
+	serve(packTarball(t))
 	out, err := runPinned(t, noEnv, pin, args(dir, lock, yes)...)
 	if err != nil {
 		t.Fatal(err)
@@ -288,7 +307,7 @@ func TestPublishPacksCommand(t *testing.T) {
 		t.Errorf("output: %s", out)
 	}
 	b, err := os.ReadFile(lock)
-	if err != nil || !strings.Contains(string(b), `"project": "gnu.org/gcc"`) || !strings.Contains(string(b), pin) {
+	if err != nil || !strings.Contains(string(b), `"project": "gnu.org/make"`) || !strings.Contains(string(b), pin) {
 		t.Errorf("lock %q %v", b, err)
 	}
 
@@ -296,7 +315,7 @@ func TestPublishPacksCommand(t *testing.T) {
 	lock2 := filepath.Join(t.TempDir(), "seed.lock")
 	if _, err := noPanic(t, pin, args(dir, lock2, no)...); err == nil {
 		t.Error("a failed publish was accepted")
-	} else if !strings.Contains(err.Error(), "publish gnu.org/gcc") {
+	} else if !strings.Contains(err.Error(), "publish gnu.org/make") {
 		t.Errorf("the publish failure was not reported as such: %v", err)
 	}
 	if _, err := os.Stat(lock2); err == nil {

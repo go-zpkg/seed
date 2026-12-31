@@ -32,12 +32,15 @@ type PackLock struct {
 	Artifacts []PackLockItem `json:"artifacts"`
 }
 
-// PackLockItem is one seed artifact.
+// PackLockItem is one seed artifact. Requires lists the projects of the same lock
+// it needs to run. It is the whole graph for a consumer, so it is written even
+// when it is empty: a missing list would read as "needs nothing".
 type PackLockItem struct {
-	Project  string `json:"project"`
-	Version  string `json:"version"`
-	Platform string `json:"platform"`
-	Digest   string `json:"digest"`
+	Project  string   `json:"project"`
+	Version  string   `json:"version"`
+	Platform string   `json:"platform"`
+	Digest   string   `json:"digest"`
+	Requires []string `json:"requires"`
 }
 
 var digestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
@@ -94,6 +97,34 @@ func (l *PackLock) Validate() error {
 		}
 		seen[k] = true
 	}
+	return l.checkRequires()
+}
+
+// checkRequires refuses what the reader of go-zpkg/artifact refuses, so that a
+// lock is never published that no consumer can read.
+func (l *PackLock) checkRequires() error {
+	listed := map[string]bool{}
+	for _, a := range l.Artifacts {
+		listed[a.Project+"\x00"+a.Platform] = true
+	}
+	for _, a := range l.Artifacts {
+		if a.Requires == nil {
+			return fmt.Errorf("seed.lock entry %s %s has no requires ([] when it needs nothing)", a.Project, a.Version)
+		}
+		once := map[string]bool{}
+		for _, r := range a.Requires {
+			if r == a.Project {
+				return fmt.Errorf("seed.lock entry %s %s requires itself", a.Project, a.Version)
+			}
+			if once[r] {
+				return fmt.Errorf("seed.lock entry %s %s requires %s twice", a.Project, a.Version, r)
+			}
+			if !listed[r+"\x00"+a.Platform] {
+				return fmt.Errorf("seed.lock entry %s %s requires %q, which the lock does not list for %s", a.Project, a.Version, r, a.Platform)
+			}
+			once[r] = true
+		}
+	}
 	return nil
 }
 
@@ -104,6 +135,11 @@ func (l *PackLock) Marshal() ([]byte, error) {
 	}
 	c := *l
 	c.Artifacts = append([]PackLockItem(nil), l.Artifacts...)
+	for i := range c.Artifacts {
+		r := append([]string{}, c.Artifacts[i].Requires...)
+		sort.Strings(r)
+		c.Artifacts[i].Requires = r
+	}
 	sort.Slice(c.Artifacts, func(i, j int) bool {
 		a, b := c.Artifacts[i], c.Artifacts[j]
 		if a.Project != b.Project {
@@ -200,9 +236,13 @@ func PublishPacks(dir, platform, registry, key, source string, publish PackPubli
 	if err != nil {
 		return nil, err
 	}
+	requires, err := MeasureRequires(packs)
+	if err != nil {
+		return nil, err
+	}
 	lock := &PackLock{Version: PackLockVersion, Registry: registry, Key: key, Source: source}
 	for _, p := range packs {
-		lock.Artifacts = append(lock.Artifacts, PackLockItem{p.Project, p.Version, platform, p.Digest})
+		lock.Artifacts = append(lock.Artifacts, PackLockItem{p.Project, p.Version, platform, p.Digest, requires[p.Project]})
 	}
 	// Refuse a lock that could not be written BEFORE anything is published.
 	if err := lock.Validate(); err != nil {

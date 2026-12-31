@@ -43,7 +43,7 @@ env:
   # The revision of the tools image. Bumped, in the same PR and in
   # seed1-packages.yml, with SEED1_REV, TOOLS_SOURCES_TAG or any change to
   # seed1/tools.sh that changes the image.
-  TOOLS_REV: r1
+  TOOLS_REV: r2
 
 jobs:
   # Parses what upstream hosts send: no environment, no signing key, no write
