@@ -49,7 +49,7 @@ jobs:
   # Parses what upstream hosts send: no environment, no signing key, no write
   # permission.
   fetch-sources:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     if: github.ref == 'refs/heads/main'
     permissions:
@@ -93,7 +93,7 @@ jobs:
   # itself verified against the committed pins and keys.
   sources:
     needs: fetch-sources
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     environment: seed-publish
     if: github.ref == 'refs/heads/main'
@@ -133,7 +133,7 @@ jobs:
 
   tools:
     needs: sources
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # Measured on a 32-core host (offload): 200 and 221 s. The cross build of
     # seed1.yml took up to 3.2x that host's time on the 4-core runner.
     timeout-minutes: 60
@@ -244,7 +244,7 @@ jobs:
 
   repro:
     needs: tools
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     if: github.ref == 'refs/heads/main'
     permissions:

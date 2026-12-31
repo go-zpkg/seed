@@ -67,7 +67,7 @@ env:
 
 jobs:
   cross-aarch64:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # About 21 min on a GitHub runner (run 51975095080). The limit is that of
     # the x86_64 cross job, the same steps, which took 27 and 45 min on 4 cores.
     timeout-minutes: 90
@@ -174,7 +174,7 @@ jobs:
 
   stage2-aarch64:
     needs: cross-aarch64
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # About 40 min on a GitHub runner (run 51975095080); the limit of the x86_64
     # stage2 job.
     timeout-minutes: 120
@@ -291,7 +291,7 @@ jobs:
   # published layer differs. They hold no signing key and cannot write a package.
   repro-cross-aarch64:
     needs: cross-aarch64
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 90
     if: github.ref == 'refs/heads/main'
     permissions:
@@ -367,7 +367,7 @@ jobs:
 
   repro-stage2-aarch64:
     needs: [cross-aarch64, stage2-aarch64]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 120
     if: github.ref == 'refs/heads/main'
     permissions:
@@ -442,7 +442,7 @@ jobs:
 
   native-aarch64:
     needs: stage2-aarch64
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     # The limit of the x86_64 native job, the same steps.
     timeout-minutes: 150
     environment: seed-publish
@@ -484,7 +484,7 @@ jobs:
 
   repro-native-aarch64:
     needs: [stage2-aarch64, native-aarch64]
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 150
     if: github.ref == 'refs/heads/main'
     permissions:
@@ -521,7 +521,7 @@ jobs:
   # The native rebuild measured from a branch, before a merge: no environment, no
   # signing key, no package write, and nothing is published.
   measure-native-aarch64:
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 150
     if: github.ref != 'refs/heads/main' && inputs.stage2-digest != ''
     permissions:
