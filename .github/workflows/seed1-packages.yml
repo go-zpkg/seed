@@ -54,7 +54,7 @@ env:
 
 jobs:
   packages:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 120
     environment: seed-publish
     if: github.ref == 'refs/heads/main'

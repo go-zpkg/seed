@@ -27,7 +27,7 @@ jobs:
         run: go test -race ./...
 
   fuzz:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
@@ -44,14 +44,14 @@ jobs:
   # M5 (DESIGN.md): the native aarch64 rebuild needs a hosted arm64 runner. This
   # job says whether one takes jobs for this repository, and what it has.
   arm64-runner:
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 10
     steps:
       - run: test "$(uname -m)" = aarch64
       - run: uname -m && nproc && df -h / "$RUNNER_TEMP"
 
   govulncheck:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
