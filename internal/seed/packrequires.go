@@ -255,7 +255,10 @@ func (n *packNeeds) readELF(rel string, r io.Reader) error {
 			if p.Filesz > maxShebang {
 				return fmt.Errorf("a loader name of %d bytes", p.Filesz)
 			}
-			b, err := io.ReadAll(p.Open())
+			// ReadFull, not ReadAll: a segment that runs past the end of the
+			// file would give ReadAll a shorter name and no error.
+			b := make([]byte, p.Filesz)
+			_, err := io.ReadFull(p.Open(), b)
 			if err != nil {
 				return err
 			}

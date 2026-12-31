@@ -8,12 +8,14 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 // packEntry is one entry of a test package, named relative to its root. A
@@ -63,6 +65,8 @@ type loadable struct {
 	interp     string
 	needed     []string
 	noSections bool // keep the dynamic segment, drop the section table
+	cutInterp  bool // the loader's segment runs past the end of the file
+	badLink    bool // the dynamic section names a string table that is not there
 }
 
 func (l loadable) String() string {
@@ -85,7 +89,11 @@ func (l loadable) String() string {
 		binary.Write(&phdrs, le, elf.Prog64{Type: uint32(typ), Flags: 4, Off: off, Filesz: size, Memsz: size, Align: 1})
 	}
 	if l.interp != "" {
-		segment(elf.PT_INTERP, at(), uint64(len(l.interp)+1))
+		size := uint64(len(l.interp) + 1)
+		if l.cutInterp {
+			size = maxShebang
+		}
+		segment(elf.PT_INTERP, at(), size)
 		body.WriteString(l.interp + "\x00")
 	}
 	sections := []elf.Section64{{}}
@@ -100,7 +108,11 @@ func (l loadable) String() string {
 		body.Write(strs)
 		size := uint64(16 * len(dyn))
 		segment(elf.PT_DYNAMIC, at(), size)
-		sections = append(sections, elf.Section64{Name: 9, Type: uint32(elf.SHT_DYNAMIC), Off: at(), Size: size, Link: 1, Entsize: 16})
+		link := uint32(1)
+		if l.badLink {
+			link = 99
+		}
+		sections = append(sections, elf.Section64{Name: 9, Type: uint32(elf.SHT_DYNAMIC), Off: at(), Size: size, Link: link, Entsize: 16})
 		binary.Write(&body, le, dyn)
 	}
 	names := "\x00.dynstr\x00.dynamic\x00.shstrtab\x00"
@@ -348,5 +360,46 @@ func TestMeasureRequiresBoundsAnELFFile(t *testing.T) {
 	}
 	if err := n.readFile("bin/a", &tar.Header{Size: maxProgram}, strings.NewReader(data)); err != nil {
 		t.Errorf("at the limit: %v", err)
+	}
+}
+
+// readOne reads one executable of a package, whose content is r.
+func readOne(t *testing.T, r io.Reader) (err error) {
+	t.Helper()
+	defer func() {
+		if p := recover(); p != nil {
+			t.Errorf("readFile panicked: %v", p)
+		}
+	}()
+	n := &packNeeds{needLib: map[string]string{}, needProg: map[string]string{}}
+	return n.readFile("bin/a", &tar.Header{Size: 1, Mode: 0o755}, r)
+}
+
+// A read that fails is the error, whether it fails in the first bytes or in
+// what follows a header that is already complete.
+func TestMeasureRequiresReportsAFailedRead(t *testing.T) {
+	broken := errors.New("broken stream")
+	if err := readOne(t, iotest.ErrReader(broken)); !errors.Is(err, broken) {
+		t.Errorf("in the first bytes: %v", err)
+	}
+	whole := loadable{}.String() + strings.Repeat("\x00", maxShebang)
+	if err := readOne(t, io.MultiReader(strings.NewReader(whole), iotest.ErrReader(broken))); !errors.Is(err, broken) {
+		t.Errorf("after a complete ELF file: %v", err)
+	}
+}
+
+func TestMeasureRequiresNeedsATemporaryDirectory(t *testing.T) {
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "absent"))
+	if err := readOne(t, strings.NewReader(loadable{}.String())); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("without a temporary directory: %v", err)
+	}
+}
+
+func TestMeasureRequiresRefusesADamagedELFFile(t *testing.T) {
+	if err := readOne(t, strings.NewReader(loadable{interp: "/l", cutInterp: true}.String())); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Errorf("a loader name that runs past the end of the file: %v", err)
+	}
+	if err := readOne(t, strings.NewReader(loadable{needed: []string{"libc.so.6"}, badLink: true}.String())); err == nil {
+		t.Error("a dynamic section without its string table was accepted")
 	}
 }
