@@ -91,6 +91,7 @@ func MeasureRequires(packs []PackFile) (map[string][]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s %s: %w", p.Project, p.Version, err)
 		}
+		n.offer()
 		needs[p.Project] = n
 	}
 	libs, programs := map[string][]string{}, map[string][]string{}
@@ -142,17 +143,18 @@ func owners(req map[string]bool, project, kind string, need map[string]string, o
 		}
 		switch by := offered[name]; len(by) {
 		case 0:
-			return fmt.Errorf("%s: %s needs the %s %q, which no package holds", project, need[name], kind, name)
+			return fmt.Errorf("%s: %s needs the %s %s, which no package holds", project, need[name], kind, name)
 		case 1:
 			req[by[0]] = true
 		default:
-			return fmt.Errorf("%s: %s needs the %s %q, which %s all hold", project, need[name], kind, name, strings.Join(by, ", "))
+			return fmt.Errorf("%s: %s needs the %s %s, which %s all hold", project, need[name], kind, name, strings.Join(by, ", "))
 		}
 	}
 	return nil
 }
 
 // readNeeds reads one tarball, whose entries are <project>/v<version>/<path>.
+// What the package offers is known once offer is called on the result.
 func readNeeds(p PackFile) (*packNeeds, error) {
 	f, err := openPack(p.Path)
 	if err != nil {
@@ -169,7 +171,6 @@ func readNeeds(p PackFile) (*packNeeds, error) {
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			n.offer()
 			return n, nil
 		}
 		if err != nil {
@@ -366,7 +367,9 @@ func (n *packNeeds) readELF(rel string, r io.Reader) error {
 			if err != nil {
 				return err
 			}
-			n.needLib[path.Base(strings.TrimRight(string(b), "\x00"))] = rel
+			if err := n.library(rel, strings.TrimRight(string(b), "\x00")); err != nil {
+				return err
+			}
 		}
 	}
 	libs, err := neededLibraries(f)
@@ -374,11 +377,24 @@ func (n *packNeeds) readELF(rel string, r io.Reader) error {
 		return err
 	}
 	for _, l := range libs {
-		if err := n.spend(l); err != nil {
+		if err := n.library(rel, l); err != nil {
 			return err
 		}
-		n.needLib[path.Base(l)] = rel
 	}
+	return nil
+}
+
+// library records that rel is loaded with the library or loader name. The name
+// goes as it is into messages, so one with a control character is refused, as it
+// is for an entry.
+func (n *packNeeds) library(rel, name string) error {
+	if strings.ContainsFunc(name, unicode.IsControl) {
+		return fmt.Errorf("the library name %q has a control character", name)
+	}
+	if err := n.spend(name); err != nil {
+		return err
+	}
+	n.needLib[path.Base(name)] = rel
 	return nil
 }
 

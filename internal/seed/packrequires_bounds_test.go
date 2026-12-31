@@ -39,7 +39,7 @@ func TestMeasureRequiresCountsOnlyRealLibraries(t *testing.T) {
 	} {
 		dir := t.TempDir()
 		writeTarPack(t, dir, "ex.org/a", "1", append([]packEntry{needsX}, entries...)...)
-		if got, err := measure(t, dir); err == nil || !strings.Contains(err.Error(), `needs the library "libx.so", which no package holds`) {
+		if got, err := measure(t, dir); err == nil || !strings.Contains(err.Error(), `needs the library libx.so, which no package holds`) {
 			t.Errorf("%s: got %v, %v", name, got, err)
 		}
 	}
@@ -99,7 +99,7 @@ func TestMeasureRequiresOfADanglingProgram(t *testing.T) {
 	script := packEntry{name: "bin/s", mode: 0o755, data: "#!/usr/bin/env perl\n"}
 	dir := t.TempDir()
 	writeTarPack(t, dir, "ex.org/a", "1", script, packEntry{name: "bin/perl", link: "perl5"})
-	if got, err := measure(t, dir); err == nil || !strings.Contains(err.Error(), `needs the program "perl", which no package holds`) {
+	if got, err := measure(t, dir); err == nil || !strings.Contains(err.Error(), `needs the program perl, which no package holds`) {
 		t.Errorf("dangling: %v, %v", got, err)
 	}
 	dir = t.TempDir()
@@ -437,6 +437,7 @@ func FuzzReadNeeds(f *testing.F) {
 		if err != nil {
 			return
 		}
+		n.offer()
 		for lib := range n.libs {
 			if !n.own[lib] {
 				t.Errorf("offers %q, which it does not have", lib)
