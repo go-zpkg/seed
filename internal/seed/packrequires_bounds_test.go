@@ -562,27 +562,35 @@ func TestFollowBoundsItsWork(t *testing.T) {
 	n := newPackNeeds()
 	n.files["lib/x"], n.dirs["lib"] = true, true
 	n.links["lib/y"] = "x"
-	if got, err := n.follow("lib/y"); got != "lib/x" || err != nil {
+	if got, err := n.walk("lib/y"); got != "lib/x" || err != nil {
 		t.Fatalf("got %q, %v", got, err)
-	}
-	n.links["up"] = "lib"
-	for _, rel := range []string{"lib", "up", "lib/none"} {
-		if got, err := n.follow(rel); got != "" || err != nil {
-			t.Errorf("%s is no file: got %q, %v", rel, got, err)
-		}
-	}
-	n.walked = 0
-	if _, err := n.follow("lib/y"); err != nil {
-		t.Fatal(err)
 	}
 	work := n.walked
 	n.walked = maxWalked - work
-	if got, err := n.follow("lib/y"); got != "lib/x" || err != nil {
-		t.Errorf("at the limit: got %q, %v", got, err)
+	if err := n.settle(); err != nil || n.follow("lib/y") != "lib/x" {
+		t.Errorf("at the limit: got %q, %v", n.follow("lib/y"), err)
 	}
 	n.walked = maxWalked - work + 1
-	if got, err := n.follow("lib/y"); err == nil || !strings.Contains(err.Error(), "bytes of paths to follow") {
-		t.Errorf("past the limit: got %q, %v", got, err)
+	if err := n.settle(); err == nil || !strings.Contains(err.Error(), "bytes of paths to follow") {
+		t.Errorf("past the limit: got %v", err)
+	}
+}
+
+// Only a file of the package is something a name can resolve to.
+func TestResolveFindsOnlyFiles(t *testing.T) {
+	n := newPackNeeds()
+	n.files["lib/x"], n.files["lib/t"], n.dirs["lib"] = true, false, true
+	n.links["lib/y"], n.links["up"], n.links["lib/gone"], n.links["lib/z"] = "x", "lib", "none", "t"
+	if err := n.settle(); err != nil {
+		t.Fatal(err)
+	}
+	for rel, want := range map[string][2]bool{
+		"lib/x": {true, true}, "lib/y": {true, true}, "lib/t": {false, true}, "lib/z": {false, true},
+		"lib": {}, "up": {}, "lib/gone": {}, "lib/none": {},
+	} {
+		if shared, ok := n.resolve(rel); shared != want[0] || ok != want[1] {
+			t.Errorf("%s: got %v, %v, want %v", rel, shared, ok, want)
+		}
 	}
 }
 
@@ -737,8 +745,7 @@ func FuzzReadNeeds(f *testing.F) {
 		if err != nil {
 			return
 		}
-		n.offer()
-		_ = n.linkedScripts() // a refusal is as good an answer as any here
+		_ = n.settle() // a refusal is as good an answer as any here
 		for lib := range n.libs {
 			if !n.own[lib] {
 				t.Errorf("offers %q, which it does not have", lib)

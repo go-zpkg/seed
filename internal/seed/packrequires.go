@@ -69,7 +69,8 @@ type packNeeds struct {
 	dirs  map[string]bool   // every directory
 	names int               // see spend
 
-	walked int // see follow
+	leads  map[string]string // every symbolic link -> the path it leads to, see settle
+	walked int               // see walk
 
 	scripts map[string]script // the executable scripts outside runDirs
 }
@@ -79,7 +80,7 @@ func newPackNeeds() *packNeeds {
 		own: map[string]bool{}, libs: map[string]bool{}, programs: map[string]bool{},
 		needLib: map[string]string{}, needProg: map[string]string{},
 		files: map[string]bool{}, links: map[string]string{}, scripts: map[string]script{},
-		dirs: map[string]bool{},
+		dirs: map[string]bool{}, leads: map[string]string{},
 	}
 }
 
@@ -102,7 +103,7 @@ func MeasureRequires(packs []PackFile) (map[string][]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s %s: %w", p.Project, p.Version, err)
 		}
-		if err := errors.Join(n.checkDirs(), n.offer(), n.linkedScripts()); err != nil {
+		if err := errors.Join(n.checkDirs(), n.settle()); err != nil {
 			return nil, fmt.Errorf("%s %s: %w", p.Project, p.Version, err)
 		}
 		needs[p.Project] = n
@@ -305,9 +306,9 @@ func (n *packNeeds) spend(name string) error {
 // offer fills own, libs and programs, once every entry is known. Only a shared
 // library counts as a library: a text file or a dangling link that has the name
 // of one does not satisfy the loader, and must not hide that it is missing.
-func (n *packNeeds) offer() error {
-	add := func(rel, file string) {
-		shared, ok := n.files[file]
+func (n *packNeeds) offer() {
+	add := func(rel string) {
+		shared, ok := n.resolve(rel)
 		if !ok {
 			return
 		}
@@ -323,24 +324,52 @@ func (n *packNeeds) offer() error {
 		}
 	}
 	for rel := range n.files {
-		add(rel, rel)
+		add(rel)
 	}
 	for rel := range n.links {
-		file, err := n.follow(rel)
+		add(rel)
+	}
+}
+
+// resolve says whether the file that rel leads to is a shared library. ok is
+// false when there is no file at the end.
+func (n *packNeeds) resolve(rel string) (shared, ok bool) {
+	if shared, ok := n.files[n.follow(rel)]; ok {
+		return shared, true
+	}
+	return false, false
+}
+
+// follow is where rel leads through the links of the package: itself for a file,
+// what settle found for a link. Only n.files says whether a file is there.
+func (n *packNeeds) follow(rel string) string {
+	if _, ok := n.files[rel]; ok {
+		return rel
+	}
+	return n.leads[rel]
+}
+
+// settle works out, once every entry is known, where each link leads, then what
+// depends on it: what the package offers, and what its linked scripts ask for.
+func (n *packNeeds) settle() error {
+	for rel := range n.links {
+		at, err := n.walk(rel)
 		if err != nil {
 			return err
 		}
-		add(rel, file)
+		n.leads[rel] = at
 	}
-	return nil
+	n.offer()
+	return n.linkedScripts()
 }
 
-// follow is the file that rel leads to through the links of the package, or ""
-// when it leads to no file of the package. It goes one path element at a time, as the kernel
+// walk is the path that rel leads to through the links of the package, or "" when
+// it leads out of the package or nowhere. What is at that path, if anything, is
+// for the caller to look up. It goes one path element at a time, as the kernel
 // does: a link can stand for a directory in the middle of a path, and ".." after
 // it is then the parent of the directory it leads to, which no rewriting of the
 // path as text can tell.
-func (n *packNeeds) follow(rel string) (string, error) {
+func (n *packNeeds) walk(rel string) (string, error) {
 	at, rest, hops := ".", rel, 0
 	for rest != "" {
 		var first string
@@ -377,10 +406,7 @@ func (n *packNeeds) follow(rel string) (string, error) {
 		}
 		at = next
 	}
-	if _, ok := n.files[at]; ok {
-		return at, nil
-	}
-	return "", nil // a directory, or nothing
+	return at, nil
 }
 
 // runDirs are the directories a package's scripts are run from. Elsewhere the
@@ -444,10 +470,7 @@ func (n *packNeeds) linkedScripts() error {
 		if !runDirs[top(rel)] {
 			continue
 		}
-		file, err := n.follow(rel)
-		if err != nil {
-			return err
-		}
+		file := n.follow(rel)
 		if _, ok := n.files[file]; !ok {
 			return fmt.Errorf("the link %s -> %q leads to no file of the package", rel, n.links[rel])
 		}
