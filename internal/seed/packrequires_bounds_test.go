@@ -247,6 +247,48 @@ func TestMeasureRequiresRefusesEntries(t *testing.T) {
 	}
 }
 
+// A name too long is refused for its length, whatever else is wrong with the
+// entry: the other refusals show the name whole.
+func TestMeasureRequiresRefusesLongNamesBriefly(t *testing.T) {
+	long := strings.Repeat("y", 1<<16)
+	const want = "has a name or a target of more than 4096 bytes"
+	for name, c := range map[string]struct {
+		project string
+		entry   packEntry
+	}{
+		"type":              {"ex.org/a", packEntry{name: long, typ: tar.TypeFifo}},
+		"directory":         {"ex.org/a", packEntry{name: long, mode: 0o755, typ: tar.TypeDir}},
+		"climbing name":     {"ex.org/a", packEntry{name: "../" + long, mode: 0o644}},
+		"climbing target":   {"ex.org/a", packEntry{name: "x", link: "../" + long, typ: tar.TypeLink}},
+		"other package":     {"ex.org/b", packEntry{name: long, mode: 0o644}},
+		"control character": {"ex.org/a", packEntry{name: long + "\n", mode: 0o644}},
+	} {
+		dir := t.TempDir()
+		writeTarPack(t, dir, c.project, "1", c.entry)
+		file := filepath.Join(dir, filepath.FromSlash(c.project), "v1.tar.gz")
+		_, err := MeasureRequires([]PackFile{{Project: "ex.org/a", Version: "1", Path: file}})
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %.1000v, want %q", name, err, want)
+		} else if len(err.Error()) > 1000 {
+			t.Errorf("%s: the refusal is %d bytes long", name, len(err.Error()))
+		}
+	}
+}
+
+// Only a whole ".." component climbs: a name that merely holds dots is a name.
+func TestMeasureRequiresTakesNamesWithDots(t *testing.T) {
+	dir := t.TempDir()
+	writeTarPack(t, dir, "ex.org/a", "1",
+		packEntry{name: "lib/a..b", mode: 0o644, data: "x"},
+		packEntry{name: "lib/..x", mode: 0o644, data: "x"},
+		packEntry{name: "lib/x..", mode: 0o644, data: "x"},
+		packEntry{name: "lib/...", mode: 0o644, data: "x"},
+		packEntry{name: "lib/y", link: "ex.org/a/v1/lib/a..b", typ: tar.TypeLink})
+	if _, err := measure(t, dir); err != nil {
+		t.Error(err)
+	}
+}
+
 // What a package has kept in memory for its names is bounded, entries and needed
 // libraries alike.
 func TestMeasureRequiresBoundsTheNames(t *testing.T) {
@@ -737,11 +779,16 @@ func TestDirectoriesCountAsNames(t *testing.T) {
 	if err := n.record("r/", "a/b", h); err == nil || !strings.Contains(err.Error(), "bytes of names") {
 		t.Errorf("the directory of an entry, over the limit: %v", err)
 	}
-	// One short entry can stand for thousands of directories, each with its path.
+	// A few entries, none too long, can stand for thousands of directories, each
+	// with its path.
 	dir := t.TempDir()
-	writeTarPack(t, dir, "ex.org/a", "1", packEntry{name: strings.Repeat("d/", 5000), mode: 0o755, typ: tar.TypeDir})
+	var deep []packEntry
+	for _, top := range []string{"a/", "b/", "c/", "d/", "e/"} {
+		deep = append(deep, packEntry{name: top + strings.Repeat("d/", 2000), mode: 0o755, typ: tar.TypeDir})
+	}
+	writeTarPack(t, dir, "ex.org/a", "1", deep...)
 	if got, err := measure(t, dir); err == nil || !strings.Contains(err.Error(), "bytes of names") || got != nil {
-		t.Errorf("a deep directory: %v, %v", got, err)
+		t.Errorf("deep directories: %v, %v", got, err)
 	}
 }
 
@@ -774,6 +821,27 @@ func TestRecordTakesTheLongestPath(t *testing.T) {
 	h.Name += "x"
 	if err := newPackNeeds().record(root, rel+"x", h); err == nil || !strings.Contains(err.Error(), "of more than 4096 bytes") {
 		t.Errorf("past the limit: %v", err)
+	}
+}
+
+// readNeeds has the same limit, ahead of its own refusals.
+func TestReadNeedsTakesTheLongestPath(t *testing.T) {
+	name := "lib/" + strings.Repeat("x", maxPath-len("ex.org/a/v1/")-4)
+	target := strings.Repeat("y", maxPath)
+	for _, c := range []struct {
+		what, name, target string
+		refused            bool
+	}{
+		{"at the limit", name, target, false},
+		{"a longer name", name + "x", target, true},
+		{"a longer target", name, target + "y", true},
+	} {
+		dir := t.TempDir()
+		writeTarPack(t, dir, "ex.org/a", "1", packEntry{name: c.name, link: c.target})
+		_, err := readNeeds(PackFile{Project: "ex.org/a", Version: "1", Path: filepath.Join(dir, "ex.org", "a", "v1.tar.gz")})
+		if refused := err != nil && strings.Contains(err.Error(), "of more than 4096 bytes"); refused != c.refused || !c.refused && err != nil {
+			t.Errorf("%s: %.1000v", c.what, err)
+		}
 	}
 }
 

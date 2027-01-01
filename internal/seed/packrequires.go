@@ -191,6 +191,10 @@ func readNeeds(p PackFile) (*packNeeds, error) {
 		if err != nil {
 			return nil, err
 		}
+		// Before the refusals below, which show the name whole.
+		if len(h.Name) > maxPath || len(h.Linkname) > maxPath {
+			return nil, fmt.Errorf("the entry %.64q… has a name or a target of more than %d bytes", h.Name, maxPath)
+		}
 		switch h.Typeflag {
 		case tar.TypeDir, tar.TypeReg, tar.TypeSymlink, tar.TypeLink:
 		default:
