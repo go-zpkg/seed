@@ -217,7 +217,17 @@ func TestMeasureRequiresRefusesEntries(t *testing.T) {
 		"hard link named from inside the package": {
 			[]packEntry{file, {name: "lib/y", link: "lib/x", typ: tar.TypeLink}}, `to "lib/x", which is not under ex.org/a/v1/`},
 		"hard link that climbs out": {
-			[]packEntry{file, {name: "lib/y", link: "ex.org/a/v1/../v2/lib/x", typ: tar.TypeLink}}, "which is not under ex.org/a/v1/"},
+			[]packEntry{file, {name: "lib/y", link: "ex.org/a/v1/../v2/lib/x", typ: tar.TypeLink}}, `has a ".." in its name or in its hard link target "ex.org/a/v1/../v2/lib/x"`},
+		"hard link that climbs from a link": {
+			[]packEntry{file, {name: "s", link: "/etc"}, {name: "lib/y", link: "ex.org/a/v1/s/../lib/x", typ: tar.TypeLink}}, `has a ".."`},
+		"hard link that ends by climbing": {
+			[]packEntry{file, {name: "lib/y", link: "ex.org/a/v1/lib/x/d/..", typ: tar.TypeLink}}, `has a ".."`},
+		"file that climbs from a link": {
+			[]packEntry{{name: "s", link: "/etc"}, {name: "s/../lib/x", mode: 0o644, data: "x"}}, `the entry "ex.org/a/v1/s/../lib/x" has a ".."`},
+		"link that climbs from a link": {
+			[]packEntry{{name: "s", link: "/etc"}, {name: "s/../lib/x", link: "y"}}, `has a ".."`},
+		"directory that climbs": {
+			[]packEntry{{name: "s/../lib/", mode: 0o755, typ: tar.TypeDir}}, `has a ".."`},
 		"entry under a file": {
 			[]packEntry{{name: "lib", mode: 0o644, data: "x"}, file}, "lib is both a file and a directory"},
 		"file where an entry's directory is": {
