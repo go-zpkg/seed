@@ -247,6 +247,47 @@ func TestMeasureRequiresRefusesEntries(t *testing.T) {
 	}
 }
 
+// A refusal shows the start of a name, never a whole one of the length the
+// package chose.
+func TestMeasureRequiresRefusesLongNamesBriefly(t *testing.T) {
+	long := strings.Repeat("y", 1<<16)
+	for name, c := range map[string]struct {
+		project string
+		entry   packEntry
+		want    string
+	}{
+		"type":              {"ex.org/a", packEntry{name: long, typ: tar.TypeFifo}, "is of type '6'"},
+		"climbing name":     {"ex.org/a", packEntry{name: "../" + long, mode: 0o644}, `has a ".."`},
+		"climbing target":   {"ex.org/a", packEntry{name: "x", link: "../" + long, typ: tar.TypeLink}, `has a ".."`},
+		"other package":     {"ex.org/b", packEntry{name: long, mode: 0o644}, "is not under ex.org/a/v1/"},
+		"control character": {"ex.org/a", packEntry{name: long + "\n", mode: 0o644}, "has a control character"},
+	} {
+		dir := t.TempDir()
+		writeTarPack(t, dir, c.project, "1", c.entry)
+		file := filepath.Join(dir, filepath.FromSlash(c.project), "v1.tar.gz")
+		_, err := MeasureRequires([]PackFile{{Project: "ex.org/a", Version: "1", Path: file}})
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %.1000v, want %q", name, err, c.want)
+		} else if len(err.Error()) > 1000 {
+			t.Errorf("%s: the refusal is %d bytes long", name, len(err.Error()))
+		}
+	}
+}
+
+// Only a whole ".." component climbs: a name that merely holds dots is a name.
+func TestMeasureRequiresTakesNamesWithDots(t *testing.T) {
+	dir := t.TempDir()
+	writeTarPack(t, dir, "ex.org/a", "1",
+		packEntry{name: "lib/a..b", mode: 0o644, data: "x"},
+		packEntry{name: "lib/..x", mode: 0o644, data: "x"},
+		packEntry{name: "lib/x..", mode: 0o644, data: "x"},
+		packEntry{name: "lib/...", mode: 0o644, data: "x"},
+		packEntry{name: "lib/y", link: "ex.org/a/v1/lib/a..b", typ: tar.TypeLink})
+	if _, err := measure(t, dir); err != nil {
+		t.Error(err)
+	}
+}
+
 // What a package has kept in memory for its names is bounded, entries and needed
 // libraries alike.
 func TestMeasureRequiresBoundsTheNames(t *testing.T) {
