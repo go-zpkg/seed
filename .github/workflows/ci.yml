@@ -33,15 +33,17 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
-      - run: go test ./internal/seed -run '^$' -fuzz '^FuzzParseLine$' -fuzztime 30s
-      - run: go test ./internal/seed -run '^$' -fuzz '^FuzzParseSources$' -fuzztime 30s
-      - run: go test ./internal/seed -run '^$' -fuzz '^FuzzParseSubmoduleStatus$' -fuzztime 30s
-      - run: go test ./internal/seed -run '^$' -fuzz '^FuzzParsePins$' -fuzztime 30s
-      - run: go test ./internal/seed -run '^$' -fuzz '^FuzzVerifySig$' -fuzztime 30s
-      - run: go test ./internal/seed -run '^$' -fuzz '^FuzzPack1$' -fuzztime 30s
-      - run: go test ./internal/seed -run '^$' -fuzz '^FuzzCheckELFObject$' -fuzztime 30s
-      - run: go test ./internal/seed -run '^$' -fuzz '^FuzzReadELF$' -fuzztime 30s
-      - run: go test ./internal/seed -run '^$' -fuzz '^FuzzReadNeeds$' -fuzztime 30s
+      # -fuzzminimizetime 1x: by default Go spends up to 60 s shrinking each new
+      # input, more than the whole 30 s. FuzzReadNeeds ran 99 inputs that way.
+      - run: go test ./internal/seed -run '^$' -fuzz '^FuzzParseLine$' -fuzztime 30s -fuzzminimizetime 1x
+      - run: go test ./internal/seed -run '^$' -fuzz '^FuzzParseSources$' -fuzztime 30s -fuzzminimizetime 1x
+      - run: go test ./internal/seed -run '^$' -fuzz '^FuzzParseSubmoduleStatus$' -fuzztime 30s -fuzzminimizetime 1x
+      - run: go test ./internal/seed -run '^$' -fuzz '^FuzzParsePins$' -fuzztime 30s -fuzzminimizetime 1x
+      - run: go test ./internal/seed -run '^$' -fuzz '^FuzzVerifySig$' -fuzztime 30s -fuzzminimizetime 1x
+      - run: go test ./internal/seed -run '^$' -fuzz '^FuzzPack1$' -fuzztime 30s -fuzzminimizetime 1x
+      - run: go test ./internal/seed -run '^$' -fuzz '^FuzzCheckELFObject$' -fuzztime 30s -fuzzminimizetime 1x
+      - run: go test ./internal/seed -run '^$' -fuzz '^FuzzReadELF$' -fuzztime 30s -fuzzminimizetime 1x
+      - run: go test ./internal/seed -run '^$' -fuzz '^FuzzReadNeeds$' -fuzztime 30s -fuzzminimizetime 1x
       # Not in the test job: its race detector does not fit in the memory limit.
       - run: go test ./internal/seed -count=1 -v -run '^TestReadELFBombsUnderAMemoryLimit$'
 

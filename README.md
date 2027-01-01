@@ -14,11 +14,10 @@ aarch64 has no fixed point of its own yet. The first part of M6 is published
 too: the x86_64 seed1 as 26 signed zpkg packages (see "Package visibility").
 The base tools that seed1 lacks and package recipes expect (autoconf, automake,
 libtool, help2man, pkg-config, newer perl and texinfo) are built here too (see
-"seed1-tools" below); their first revision is published, as an image and as
-packages. What remains of M6: publishing the second revision, with a lock that
-says what each package requires, building the go-zpkg packages from this seed (those
-distributed today are not), removing the go-pkgx staging, and a gate that
-refuses go-pkgx as a source.
+"seed1-tools" below); their second revision is published, as an image and as 31
+packages with a `seed.lock` that says what each one requires. What remains of M6:
+building the go-zpkg packages from this seed (those distributed today are not),
+removing the go-pkgx staging, and a gate that refuses go-pkgx as a source.
 
 The `seed` workflow chains `pass1`, `pass2` and `pass3` as
 live-bootstrap's own `bwrap.yml` does. Each pass is its own job, starts from the
@@ -533,11 +532,12 @@ through `env:`, and the checkouts do not persist credentials.
 2026-12-27 their tags, and the manifest of `-seed1-aarch64`, were read with no
 credential. The 26 packages of `seed1-packages` (published by run 52146395232)
 were installed the same day with no credential, each digest equal to the one in
-`seed.lock`. ghcr.io has no REST endpoint to make a package public. A package
-created by a first push may start private; setting it public is a one-time action
-in the organisation's package settings, to check again for each new package:
-`seed1-tools-sources`, and the five projects the `tools` image adds to
-`seed1-packages`, will be new ones.
+`seed.lock`. The `tools` image adds `seed1-tools-sources` and five projects to
+`seed1-packages`, 31 in all: on 2026-12-31 GitHub's package listing gave every one
+of them as public. The current `seed.lock` is the artifact of run 53096128681.
+ghcr.io has no REST endpoint to make a package public. A package created by a
+first push may start private; setting it public is a one-time action in the
+organisation's package settings, to check again for each new package.
 
 ## Corresponding source
 
