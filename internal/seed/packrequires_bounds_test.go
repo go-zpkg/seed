@@ -806,6 +806,20 @@ func TestHardLinkKeepsOnlyScripts(t *testing.T) {
 }
 
 // A name and a target of maxPath bytes are still taken.
+func TestRecordTakesTheLongestPath(t *testing.T) {
+	const root = "ex.org/a/v1/"
+	rel := "lib/" + strings.Repeat("x", maxPath-len(root)-4)
+	h := &tar.Header{Typeflag: tar.TypeSymlink, Name: root + rel, Linkname: strings.Repeat("y", maxPath)}
+	if err := newPackNeeds().record(root, rel, h); err != nil {
+		t.Errorf("at the limit: %v", err)
+	}
+	h.Name += "x"
+	if err := newPackNeeds().record(root, rel+"x", h); err == nil || !strings.Contains(err.Error(), "of more than 4096 bytes") {
+		t.Errorf("past the limit: %v", err)
+	}
+}
+
+// readNeeds has the same limit, ahead of its own refusals.
 func TestReadNeedsTakesTheLongestPath(t *testing.T) {
 	name := "lib/" + strings.Repeat("x", maxPath-len("ex.org/a/v1/")-4)
 	target := strings.Repeat("y", maxPath)

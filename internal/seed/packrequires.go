@@ -242,6 +242,9 @@ func (n *packNeeds) record(root, rel string, h *tar.Header) error {
 	if file || link {
 		return fmt.Errorf("the entry %q is there twice", h.Name)
 	}
+	if len(h.Name) > maxPath || len(h.Linkname) > maxPath {
+		return fmt.Errorf("the entry %.64q… has a name or a target of more than %d bytes", h.Name, maxPath)
+	}
 	if err := n.spend(h.Name + h.Linkname); err != nil {
 		return err
 	}
