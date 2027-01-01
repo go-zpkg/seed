@@ -33,6 +33,8 @@ func TestMeasureRequiresCountsOnlyRealLibraries(t *testing.T) {
 			{name: "lib/libx.so", link: "liby.so"}, {name: "lib/liby.so", link: "libx.so"}},
 		"absolute link": {
 			{name: "lib/libx.so", link: "/lib/libx.so.1"}, {name: "lib/libx.so.1", mode: 0o755, data: lib}},
+		"absolute link that would do as a relative one": {
+			{name: "lib/libx.so", link: "/libx.so.1"}, {name: "lib/libx.so.1", mode: 0o755, data: lib}},
 		"link out of the package": {
 			{name: "lib/libx.so", link: "../../v1/lib/libx.so.1"}, {name: "lib/libx.so.1", mode: 0o755, data: lib}},
 		"outside lib":   {{name: "share/libx.so", mode: 0o755, data: lib}},
@@ -242,6 +244,15 @@ func TestMeasureRequiresBoundsTheNames(t *testing.T) {
 	if err := n.record("r/", "a", h); err == nil || !strings.Contains(err.Error(), "bytes of names") {
 		t.Errorf("an entry over the limit: %v", err)
 	}
+	n.names = maxNames - 64 - len("r/a") // room for the name, not for the target
+	if err := n.record("r/", "a", h); err == nil || !strings.Contains(err.Error(), "bytes of names") {
+		t.Errorf("a target over the limit: %v", err)
+	}
+	n.names = maxNames - 64 - len("r/a"+"b")
+	if err := n.record("r/", "a", h); err != nil {
+		t.Errorf("a target at the limit: %v", err)
+	}
+	n.names = maxNames
 	data := loadable{needed: []string{"libx.so"}}.String()
 	if err := n.readFile("bin/a", &tar.Header{Size: 1}, strings.NewReader(data)); err == nil || !strings.Contains(err.Error(), "bytes of names") {
 		t.Errorf("a needed library over the limit: %v", err)
@@ -568,7 +579,12 @@ func TestFollowBoundsItsWork(t *testing.T) {
 	if got := n.follow("lib/y"); got != "lib/x" || n.walkErr != nil {
 		t.Fatalf("got %q, %v", got, n.walkErr)
 	}
-	work := n.walked
+	// Each step costs the path so far and what is left: "." and "lib/y", then
+	// "lib" and "y", then "lib" and "x".
+	const work = 6 + 4 + 4
+	if n.walked != work {
+		t.Fatalf("the work is %d bytes, want %d", n.walked, work)
+	}
 	again := func(walked int) {
 		clear(n.leads)
 		n.walked, n.walkErr = walked, nil
@@ -594,6 +610,40 @@ func TestFollowBoundsItsWork(t *testing.T) {
 	}
 }
 
+// Where a link leads is kept, so it counts as a name: links of a few bytes that go
+// through one shared link would otherwise each keep a path of thousands.
+func TestFollowCountsWhatItKeeps(t *testing.T) {
+	n := newPackNeeds()
+	n.dirs["lib"], n.links["lib/y"] = true, "x"
+	n.names = maxNames - 64 - len("lib/y"+"lib/x")
+	if err := n.offer(); err != nil {
+		t.Errorf("at the limit: %v", err)
+	}
+	clear(n.leads)
+	n.names = maxNames - 64 - len("lib/y"+"lib/x") + 1
+	if err := n.offer(); err == nil || !strings.Contains(err.Error(), "bytes of names") {
+		t.Errorf("past the limit: got %v", err)
+	}
+
+	n = newPackNeeds()
+	long := "d"
+	for len(long) < maxPath-300 {
+		n.dirs[long] = true
+		long += "/" + strings.Repeat("d", 200)
+	}
+	n.dirs[long], n.dirs["lib"] = true, true
+	n.links["s"] = long
+	for i := range 2 * maxNames / len(long) {
+		n.links[fmt.Sprintf("lib/%d", i)] = "../s/x"
+	}
+	if err := n.offer(); err == nil || !strings.Contains(err.Error(), "bytes of names") {
+		t.Errorf("short links to a long path: got %v", err)
+	}
+	if kept := len(n.leads) * len(long); kept > maxNames+len(long) {
+		t.Errorf("%d bytes of paths kept", kept)
+	}
+}
+
 // The links that run something are followed under the same bound, and a refusal
 // says that it is the bound, not that the link leads nowhere.
 func TestLinkedScriptsBoundsItsWork(t *testing.T) {
@@ -603,7 +653,10 @@ func TestLinkedScriptsBoundsItsWork(t *testing.T) {
 	if err := n.linkedScripts(); err != nil {
 		t.Fatal(err)
 	}
-	work := n.walked
+	const work = 6 + 4 + 4 // as in TestFollowBoundsItsWork
+	if n.walked != work {
+		t.Fatalf("the work is %d bytes, want %d", n.walked, work)
+	}
 	clear(n.leads)
 	n.walked = maxWalked - work
 	if err := n.linkedScripts(); err != nil {

@@ -357,15 +357,16 @@ func (n *packNeeds) settle() error {
 
 // follow is the path that rel leads to through the links of the package, or "" when
 // it leads out of the package or nowhere. What is at that path, if anything, is
-// for the caller to look up. A path is walked once; when that takes too much work
-// the answer is "" and n.walkErr says why.
+// for the caller to look up. A path is walked once and the answer kept, so it
+// counts as a name: many short links can lead to one long path. When that is too
+// much work or too many names, n.walkErr says so and the answer means nothing.
 func (n *packNeeds) follow(rel string) string {
 	if _, ok := n.files[rel]; ok {
 		return rel
 	}
 	if _, ok := n.leads[rel]; !ok {
 		at, err := n.walk(rel)
-		n.leads[rel], n.walkErr = at, errors.Join(n.walkErr, err)
+		n.leads[rel], n.walkErr = at, errors.Join(n.walkErr, err, n.spend(rel+at))
 	}
 	return n.leads[rel]
 }
