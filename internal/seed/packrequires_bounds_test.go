@@ -779,11 +779,16 @@ func TestDirectoriesCountAsNames(t *testing.T) {
 	if err := n.record("r/", "a/b", h); err == nil || !strings.Contains(err.Error(), "bytes of names") {
 		t.Errorf("the directory of an entry, over the limit: %v", err)
 	}
-	// One short entry can stand for thousands of directories, each with its path.
+	// A few entries, none too long, can stand for thousands of directories, each
+	// with its path.
 	dir := t.TempDir()
-	writeTarPack(t, dir, "ex.org/a", "1", packEntry{name: strings.Repeat("d/", 5000), mode: 0o755, typ: tar.TypeDir})
+	var deep []packEntry
+	for _, top := range []string{"a/", "b/", "c/", "d/", "e/"} {
+		deep = append(deep, packEntry{name: top + strings.Repeat("d/", 2000), mode: 0o755, typ: tar.TypeDir})
+	}
+	writeTarPack(t, dir, "ex.org/a", "1", deep...)
 	if got, err := measure(t, dir); err == nil || !strings.Contains(err.Error(), "bytes of names") || got != nil {
-		t.Errorf("a deep directory: %v, %v", got, err)
+		t.Errorf("deep directories: %v, %v", got, err)
 	}
 }
 
