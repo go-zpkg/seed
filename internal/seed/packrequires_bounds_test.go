@@ -214,6 +214,14 @@ func TestMeasureRequiresRefusesEntries(t *testing.T) {
 			[]packEntry{{name: "lib/x", link: "ex.org/a/v1/lib/y", typ: tar.TypeLink}}, "which no entry before it is"},
 		"hard link to a later entry": {
 			[]packEntry{{name: "lib/a", link: "ex.org/a/v1/lib/x", typ: tar.TypeLink}, file}, "which no entry before it is"},
+		"hard link named from inside the package": {
+			[]packEntry{file, {name: "lib/y", link: "lib/x", typ: tar.TypeLink}}, `to "lib/x", which is not under ex.org/a/v1/`},
+		"hard link that climbs out": {
+			[]packEntry{file, {name: "lib/y", link: "ex.org/a/v1/../v2/lib/x", typ: tar.TypeLink}}, "which is not under ex.org/a/v1/"},
+		"entry under a file": {
+			[]packEntry{{name: "lib", mode: 0o644, data: "x"}, file}, "lib is both a file and a directory"},
+		"file where an entry's directory is": {
+			[]packEntry{file, {name: "lib", mode: 0o644, data: "x"}}, "lib is both a file and a directory"},
 		"entry under a link": {
 			[]packEntry{{name: "lib", link: "share"}, file}, "lib is both a link and a directory"},
 		"link where an entry's directory is": {

@@ -263,7 +263,10 @@ func (n *packNeeds) addDirs(dir string) error {
 // already is. It is not a link to follow: the kernel sees the same file under two
 // names, and counts none of them against maxLinks.
 func (n *packNeeds) hardLink(root, rel, target string) error {
-	was := strings.TrimPrefix(path.Clean(target), root)
+	was, inside := strings.CutPrefix(path.Clean(target), root)
+	if !inside {
+		return fmt.Errorf("the hard link %q is to %q, which is not under %s", rel, target, root)
+	}
 	if to, ok := n.links[was]; ok {
 		n.links[rel] = to // read from the directory of rel, as the kernel does
 		return nil
@@ -285,11 +288,17 @@ func (n *packNeeds) hardLink(root, rel, target string) error {
 }
 
 // checkDirs refuses an entry placed below a link, which is written wherever the
-// link leads and not where its name says.
+// link leads and not where its name says, and one placed below a file, which
+// cannot be written at all unless it replaces the file that was measured.
 func (n *packNeeds) checkDirs() error {
 	for _, rel := range slices.Sorted(maps.Keys(n.links)) {
 		if n.dirs[rel] {
 			return fmt.Errorf("%s is both a link and a directory", rel)
+		}
+	}
+	for _, rel := range slices.Sorted(maps.Keys(n.files)) {
+		if n.dirs[rel] {
+			return fmt.Errorf("%s is both a file and a directory", rel)
 		}
 	}
 	return nil
