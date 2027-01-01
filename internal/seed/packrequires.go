@@ -191,13 +191,17 @@ func readNeeds(p PackFile) (*packNeeds, error) {
 		if err != nil {
 			return nil, err
 		}
+		// Before the refusals below, which show the name whole.
+		if len(h.Name) > maxPath || len(h.Linkname) > maxPath {
+			return nil, fmt.Errorf("the entry %.64q… has a name or a target of more than %d bytes", h.Name, maxPath)
+		}
 		switch h.Typeflag {
 		case tar.TypeDir, tar.TypeReg, tar.TypeSymlink, tar.TypeLink:
 		default:
-			return nil, fmt.Errorf("the entry %.256q is of type %q: a package holds files, directories and links", h.Name, h.Typeflag)
+			return nil, fmt.Errorf("the entry %q is of type %q: a package holds files, directories and links", h.Name, h.Typeflag)
 		}
 		if climbs(h.Name) || h.Typeflag == tar.TypeLink && climbs(h.Linkname) {
-			return nil, fmt.Errorf("the entry %.256q has a \"..\" in its name or in its hard link target %.256q", h.Name, h.Linkname)
+			return nil, fmt.Errorf("the entry %q has a \"..\" in its name or in its hard link target %q", h.Name, h.Linkname)
 		}
 		rel, ok := strings.CutPrefix(path.Clean(h.Name), root)
 		if h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeSymlink && h.Typeflag != tar.TypeLink {
@@ -209,10 +213,10 @@ func readNeeds(p PackFile) (*packNeeds, error) {
 			continue
 		}
 		if !ok {
-			return nil, fmt.Errorf("the entry %.256q is not under %s", h.Name, root)
+			return nil, fmt.Errorf("the entry %q is not under %s", h.Name, root)
 		}
 		if strings.ContainsFunc(rel, unicode.IsControl) {
-			return nil, fmt.Errorf("the entry %.256q has a control character in its name", h.Name)
+			return nil, fmt.Errorf("the entry %q has a control character in its name", h.Name)
 		}
 		if err := n.record(root, rel, h); err != nil {
 			return nil, err
@@ -237,9 +241,6 @@ func (n *packNeeds) record(root, rel string, h *tar.Header) error {
 	_, link := n.links[rel]
 	if file || link {
 		return fmt.Errorf("the entry %q is there twice", h.Name)
-	}
-	if len(h.Name) > maxPath || len(h.Linkname) > maxPath {
-		return fmt.Errorf("the entry %.64q… has a name or a target of more than %d bytes", h.Name, maxPath)
 	}
 	if err := n.spend(h.Name + h.Linkname); err != nil {
 		return err
