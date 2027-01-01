@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -79,7 +80,8 @@ type loadable struct {
 }
 
 // String lays the file out as header, contents, sections and program headers.
-// All but the last are loaded, at the address that is their offset.
+// A file with a loader or needed libraries is loaded whole, at the address that is
+// the offset.
 func (l loadable) String() string {
 	const ehsize, phsize, shsize = 64, 56, 64
 	le := binary.LittleEndian
@@ -135,8 +137,15 @@ func (l loadable) String() string {
 		h.Shoff, h.Shnum, h.Shstrndx = at(), uint16(len(sections)), uint16(len(sections)-1)
 		binary.Write(&body, le, sections)
 	}
-	if len(l.needed) > 0 {
-		segment(elf.PT_LOAD, 0, at())
+	if len(l.needed) > 0 || l.interp != "" {
+		segment(elf.PT_LOAD, 0, 0)
+		all := progs
+		if l.progs != nil {
+			all = l.progs(slices.Clone(progs))
+		}
+		load := &progs[len(progs)-1]
+		load.Filesz = at() + phsize*uint64(len(all))
+		load.Memsz = load.Filesz
 	}
 	if l.progs != nil {
 		progs = l.progs(progs)
@@ -243,6 +252,18 @@ func TestMeasureRequiresAddsWhatIsRunByName(t *testing.T) {
 	}
 }
 
+// Texinfo's scripts run awk and sed without a #! line that says so.
+func TestMeasureRequiresOfTexinfo(t *testing.T) {
+	dir := t.TempDir()
+	want := []string{"gnu.org/gawk", "gnu.org/sed"}
+	for _, project := range append([]string{"gnu.org/texinfo"}, want...) {
+		writeTarPack(t, dir, project, "1")
+	}
+	if got, err := measure(t, dir); err != nil || !reflect.DeepEqual(got["gnu.org/texinfo"], want) {
+		t.Errorf("texinfo requires %v, %v, want %v", got["gnu.org/texinfo"], err, want)
+	}
+}
+
 func TestMeasureRequiresRefusals(t *testing.T) {
 	lib := func(name string) packEntry {
 		return packEntry{name: name, mode: 0o755, data: loadable{}.String()}
@@ -259,18 +280,18 @@ func TestMeasureRequiresRefusals(t *testing.T) {
 			// share is not where a loader looks.
 			writeTarPack(t, dir, "ex.org/b", "1", lib("share/libx.so"))
 			writeTarPack(t, dir, "ex.org/a", "1", packEntry{name: "bin/a", mode: 0o755, data: loadable{needed: []string{"libx.so"}}.String()})
-		}, "ex.org/a: bin/a needs the library libx.so, which no package holds"},
+		}, `ex.org/a: bin/a needs the library libx.so, which no package holds`},
 		"library of two": {func(t *testing.T, dir string) {
 			writeTarPack(t, dir, "ex.org/b", "1", lib("lib/libx.so"))
 			writeTarPack(t, dir, "ex.org/c", "1", lib("lib64/libx.so"))
 			writeTarPack(t, dir, "ex.org/a", "1", packEntry{name: "bin/a", mode: 0o755, data: loadable{needed: []string{"libx.so"}}.String()})
-		}, "needs the library libx.so, which ex.org/b, ex.org/c all hold"},
+		}, `needs the library libx.so, which ex.org/b, ex.org/c all hold`},
 		"program of nobody": {func(t *testing.T, dir string) {
 			// the package holds a file of that name, but not where PATH looks.
 			writeTarPack(t, dir, "ex.org/a", "1",
 				packEntry{name: "bin/a", mode: 0o755, data: "#!/usr/bin/env perl\n"},
 				packEntry{name: "share/perl", mode: 0o644, data: "x"})
-		}, "ex.org/a: bin/a needs the program perl, which no package holds"},
+		}, `ex.org/a: bin/a needs the program perl, which no package holds`},
 		"interpreter path": {func(t *testing.T, dir string) {
 			writeTarPack(t, dir, "ex.org/a", "1", packEntry{name: "bin/a", mode: 0o755, data: "#!/usr/bin/perl -w\n"})
 		}, `bin/a: the interpreter line "#!/usr/bin/perl -w" is neither`},
@@ -291,7 +312,7 @@ func TestMeasureRequiresRefusals(t *testing.T) {
 		}, fmt.Sprintf("a loader name of %d bytes", maxShebang+1)},
 		"no section table": {func(t *testing.T, dir string) {
 			writeTarPack(t, dir, "ex.org/a", "1", packEntry{name: "bin/a", mode: 0o755, data: loadable{needed: []string{"libx.so"}, noSections: true}.String()})
-		}, "bin/a needs the library libx.so, which no package holds"},
+		}, `bin/a needs the library libx.so, which no package holds`},
 		"control character in a library name": {func(t *testing.T, dir string) {
 			writeTarPack(t, dir, "ex.org/a", "1", packEntry{name: "bin/a", mode: 0o755, data: loadable{needed: []string{"libx.so\nPACK ok"}}.String()})
 		}, `ex.org/a 1: bin/a: the library name "libx.so\nPACK ok" has a control character`},
@@ -422,7 +443,7 @@ func TestMeasureRequiresNeedsATemporaryDirectory(t *testing.T) {
 }
 
 func TestMeasureRequiresRefusesADamagedELFFile(t *testing.T) {
-	if err := readOne(t, strings.NewReader(loadable{interp: "/l", cutInterp: true}.String())); !errors.Is(err, io.ErrUnexpectedEOF) {
+	if err := readOne(t, strings.NewReader(loadable{interp: "/l", cutInterp: true, noSections: true}.String())); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Errorf("a loader name that runs past the end of the file: %v", err)
 	}
 	if err := readOne(t, strings.NewReader(loadable{needed: []string{"libc.so.6"}, badLink: true}.String())); err == nil || !strings.Contains(err.Error(), "the name of a needed library: the address 0x10000000001 is in no loaded segment") {
