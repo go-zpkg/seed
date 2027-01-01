@@ -31,7 +31,9 @@ const (
 	maxDynamic  = 64 << 10
 	maxSoname   = 255
 	maxLinks    = 40       // the kernel's own limit on links followed
+	maxPath     = 4096     // and on the length of a path
 	maxNames    = 16 << 20 // see spend
+	maxWalked   = 1 << 30  // see follow
 )
 
 // ranByName lists what a project runs, or has the compiler read, without any
@@ -63,8 +65,11 @@ type packNeeds struct {
 	needProg map[string]string // program -> the script that asks for it
 
 	files map[string]bool   // every regular file -> it is a shared library
-	links map[string]string // every link -> the path it leads to
+	links map[string]string // every symbolic link -> its target, as written
+	dirs  map[string]bool   // every directory
 	names int               // see spend
+
+	walked int // see follow
 
 	scripts map[string]script // the executable scripts outside runDirs
 }
@@ -74,6 +79,7 @@ func newPackNeeds() *packNeeds {
 		own: map[string]bool{}, libs: map[string]bool{}, programs: map[string]bool{},
 		needLib: map[string]string{}, needProg: map[string]string{},
 		files: map[string]bool{}, links: map[string]string{}, scripts: map[string]script{},
+		dirs: map[string]bool{},
 	}
 }
 
@@ -96,8 +102,7 @@ func MeasureRequires(packs []PackFile) (map[string][]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s %s: %w", p.Project, p.Version, err)
 		}
-		n.offer()
-		if err := n.linkedScripts(); err != nil {
+		if err := errors.Join(n.checkDirs(), n.offer(), n.linkedScripts()); err != nil {
 			return nil, fmt.Errorf("%s %s: %w", p.Project, p.Version, err)
 		}
 		needs[p.Project] = n
@@ -189,10 +194,15 @@ func readNeeds(p PackFile) (*packNeeds, error) {
 		default:
 			return nil, fmt.Errorf("the entry %q is of type %q: a package holds files, directories and links", h.Name, h.Typeflag)
 		}
+		rel, ok := strings.CutPrefix(path.Clean(h.Name), root)
 		if h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeSymlink && h.Typeflag != tar.TypeLink {
+			if ok { // else it is root, or a directory above it
+				if err := n.addDirs(rel); err != nil {
+					return nil, err
+				}
+			}
 			continue
 		}
-		rel, ok := strings.CutPrefix(path.Clean(h.Name), root)
 		if !ok {
 			return nil, fmt.Errorf("the entry %q is not under %s", h.Name, root)
 		}
@@ -216,20 +226,69 @@ func (n *packNeeds) record(root, rel string, h *tar.Header) error {
 	if file || link {
 		return fmt.Errorf("the entry %q is there twice", h.Name)
 	}
+	if len(h.Name) > maxPath || len(h.Linkname) > maxPath {
+		return fmt.Errorf("the entry %.64q… has a name or a target of more than %d bytes", h.Name, maxPath)
+	}
 	if err := n.spend(h.Name + h.Linkname); err != nil {
+		return err
+	}
+	if err := n.addDirs(path.Dir(rel)); err != nil {
 		return err
 	}
 	switch h.Typeflag {
 	case tar.TypeReg:
 		n.files[rel] = false // readELF says otherwise for a shared library
 	case tar.TypeSymlink:
-		// An absolute target is outside the package: the link leads nowhere here.
-		n.links[rel] = ""
-		if !path.IsAbs(h.Linkname) {
-			n.links[rel] = path.Join(path.Dir(rel), h.Linkname)
+		n.links[rel] = h.Linkname
+	case tar.TypeLink:
+		return n.hardLink(root, rel, h.Linkname)
+	}
+	return nil
+}
+
+// addDirs notes that the package holds the directory dir and those above it.
+func (n *packNeeds) addDirs(dir string) error {
+	for ; dir != "." && !n.dirs[dir]; dir = path.Dir(dir) {
+		if err := n.spend(dir); err != nil {
+			return err
 		}
-	case tar.TypeLink: // names its target as the archive does
-		n.links[rel] = strings.TrimPrefix(path.Clean(h.Linkname), root)
+		n.dirs[dir] = true
+	}
+	return nil
+}
+
+// hardLink makes rel one more name for what target, named as the archive does,
+// already is. It is not a link to follow: the kernel sees the same file under two
+// names, and counts none of them against maxLinks.
+func (n *packNeeds) hardLink(root, rel, target string) error {
+	was := strings.TrimPrefix(path.Clean(target), root)
+	if to, ok := n.links[was]; ok {
+		n.links[rel] = to // read from the directory of rel, as the kernel does
+		return nil
+	}
+	shared, ok := n.files[was]
+	if !ok {
+		return fmt.Errorf("the hard link %q is to %q, which no entry before it is", rel, target)
+	}
+	n.files[rel] = shared
+	s, ok := n.scripts[was]
+	if !ok {
+		return nil // no script, or one that counts already: it is in runDirs
+	}
+	if runDirs[top(rel)] {
+		return n.runs(rel, s)
+	}
+	n.scripts[rel] = s
+	return nil
+}
+
+// checkDirs refuses an entry placed below a link, which is written wherever the
+// link leads and not where its name says.
+func (n *packNeeds) checkDirs() error {
+	for _, rel := range slices.Sorted(maps.Keys(n.links)) {
+		if n.dirs[rel] {
+			return fmt.Errorf("%s is both a link and a directory", rel)
+		}
 	}
 	return nil
 }
@@ -246,9 +305,9 @@ func (n *packNeeds) spend(name string) error {
 // offer fills own, libs and programs, once every entry is known. Only a shared
 // library counts as a library: a text file or a dangling link that has the name
 // of one does not satisfy the loader, and must not hide that it is missing.
-func (n *packNeeds) offer() {
-	add := func(rel string) {
-		shared, ok := n.resolve(rel)
+func (n *packNeeds) offer() error {
+	add := func(rel, file string) {
+		shared, ok := n.files[file]
 		if !ok {
 			return
 		}
@@ -264,30 +323,61 @@ func (n *packNeeds) offer() {
 		}
 	}
 	for rel := range n.files {
-		add(rel)
+		add(rel, rel)
 	}
 	for rel := range n.links {
-		add(rel)
-	}
-}
-
-// resolve says whether the file that rel leads to is a shared library. ok is
-// false when there is no file at the end.
-func (n *packNeeds) resolve(rel string) (shared, ok bool) {
-	shared, ok = n.files[n.follow(rel)]
-	return shared, ok
-}
-
-// follow is the file that rel leads to through the links of the package, or ""
-// when there is none.
-func (n *packNeeds) follow(rel string) string {
-	for range maxLinks {
-		if _, ok := n.files[rel]; ok {
-			return rel
+		file, err := n.follow(rel)
+		if err != nil {
+			return err
 		}
-		rel = n.links[rel]
+		add(rel, file)
 	}
-	return ""
+	return nil
+}
+
+// follow is what rel leads to through the links of the package, or "" when that
+// is nowhere in the package. It goes one path element at a time, as the kernel
+// does: a link can stand for a directory in the middle of a path, and ".." after
+// it is then the parent of the directory it leads to, which no rewriting of the
+// path as text can tell.
+func (n *packNeeds) follow(rel string) (string, error) {
+	at, rest, hops := ".", rel, 0
+	for rest != "" {
+		var first string
+		var more bool
+		n.walked += len(at) + len(rest)
+		if n.walked > maxWalked {
+			return "", fmt.Errorf("the links take more than %d bytes of paths to follow", maxWalked)
+		}
+		first, rest, more = strings.Cut(rest, "/")
+		switch first {
+		case "", ".":
+			continue
+		case "..":
+			if at == "." {
+				return "", nil // out of the package
+			}
+			at = path.Dir(at)
+			continue
+		}
+		next := path.Join(at, first)
+		if target, ok := n.links[next]; ok {
+			hops++
+			if hops > maxLinks || target == "" || path.IsAbs(target) {
+				return "", nil
+			}
+			if more {
+				target += "/" + rest
+			}
+			rest = target
+			continue
+		}
+		if more && !n.dirs[next] {
+			return "", nil
+		}
+		at = next
+	}
+	return at, nil
 }
 
 // runDirs are the directories a package's scripts are run from. Elsewhere the
@@ -343,22 +433,37 @@ type script struct {
 }
 
 // linkedScripts records what the scripts outside runDirs ask for when a link in
-// one of runDirs leads to them.
+// one of runDirs leads to them. Such a link must lead to a file of the package:
+// through a directory, or by a way out of the package, it could make scripts
+// runnable that nothing here has looked at.
 func (n *packNeeds) linkedScripts() error {
 	for _, rel := range slices.Sorted(maps.Keys(n.links)) { // errors do not move
 		if !runDirs[top(rel)] {
 			continue
 		}
-		s, ok := n.scripts[n.follow(rel)]
-		if !ok {
-			continue
+		file, err := n.follow(rel)
+		if err != nil {
+			return err
 		}
-		if s.err != nil {
-			return fmt.Errorf("%s: %w", rel, s.err)
+		if _, ok := n.files[file]; !ok {
+			return fmt.Errorf("the link %s -> %q leads to no file of the package", rel, n.links[rel])
 		}
-		if s.program != "" {
-			n.needProg[s.program] = rel
+		if s, ok := n.scripts[file]; ok {
+			if err := n.runs(rel, s); err != nil {
+				return err
+			}
 		}
+	}
+	return nil
+}
+
+// runs records that the script s is run as rel.
+func (n *packNeeds) runs(rel string, s script) error {
+	if s.err != nil {
+		return fmt.Errorf("%s: %w", rel, s.err)
+	}
+	if s.program != "" {
+		n.needProg[s.program] = rel
 	}
 	return nil
 }
@@ -393,7 +498,8 @@ func (n *packNeeds) readELF(rel string, r io.Reader) error {
 	if _, err := io.Copy(tmp, r); err != nil {
 		return err
 	}
-	if err := programHeadersOnly(tmp); err != nil {
+	phoff, phsize, err := programHeadersOnly(tmp)
+	if err != nil {
 		return err
 	}
 	f, err := elf.NewFile(tmp)
@@ -404,9 +510,11 @@ func (n *packNeeds) readELF(rel string, r io.Reader) error {
 		return nil // an object file is linked, not loaded
 	}
 	n.files[rel] = f.Type == elf.ET_DYN
+	hasLoader := false
 	for _, p := range f.Progs {
 		switch p.Type {
 		case elf.PT_INTERP:
+			hasLoader = true
 			if p.Filesz > maxShebang {
 				return fmt.Errorf("a loader name of %d bytes", p.Filesz)
 			}
@@ -426,10 +534,63 @@ func (n *packNeeds) readELF(rel string, r io.Reader) error {
 	if err != nil {
 		return err
 	}
+	if hasLoader {
+		if err := headersInMemory(f, phoff, phsize); err != nil {
+			return fmt.Errorf("the program headers: %w", err)
+		}
+	}
 	for _, l := range libs {
 		if err := n.library(rel, l); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// headersInMemory refuses a program whose loader would not find in memory the
+// size bytes of program headers that the file has at phoff.
+//
+// The kernel reads the headers from the file, and gives the loader their address
+// in the memory of the program. The loader reads them again there, and finds the
+// dynamic segment through what it reads (Linux fs/binfmt_elf.c, AT_PHDR; glibc
+// elf/rtld.c). A library is not concerned: the loader reads its headers from the
+// file (glibc elf/dl-load.c). Nor is a program that names no loader: none runs.
+func headersInMemory(f *elf.File, phoff, size uint64) error {
+	var first *elf.Prog
+	held := false
+	for _, p := range f.Progs {
+		if p.Type != elf.PT_LOAD {
+			continue
+		}
+		if first == nil {
+			first = p
+		}
+		if phoff < p.Off || phoff-p.Off >= p.Filesz {
+			continue
+		}
+		held = true
+		// Some kernels count the address from the first loaded segment, others from
+		// the one that holds the headers.
+		if p.Vaddr-p.Off != first.Vaddr-first.Off {
+			return errors.New("their address depends on the kernel")
+		}
+	}
+	if !held {
+		return errors.New("no loaded segment holds them")
+	}
+	addr := first.Vaddr - first.Off + phoff
+	for _, p := range f.Progs {
+		// The loader takes the difference for the address the program is moved by.
+		if p.Type == elf.PT_PHDR && p.Vaddr != addr {
+			return fmt.Errorf("they are at %#x and say %#x", addr, p.Vaddr)
+		}
+	}
+	b, err := mapped(f, addr, size)
+	if err != nil {
+		return err
+	}
+	if uint64(len(b)) != size {
+		return errors.New("the loaded segment ends before they do")
 	}
 	return nil
 }
@@ -455,10 +616,12 @@ func (n *packNeeds) library(rel, name string) error {
 // reads the section names whatever it is asked for, and inflates them when they
 // are marked compressed: a small file could have it allocate gigabytes. Reading
 // what the loader reads is also the only way to report what the loader will do.
-func programHeadersOnly(tmp *os.File) error {
+//
+// It returns the offset in the file and the size of the program headers.
+func programHeadersOnly(tmp *os.File) (phoff, size uint64, err error) {
 	h := make([]byte, 64)
 	if _, err := tmp.ReadAt(h, 0); err != nil {
-		return fmt.Errorf("an ELF header cut short: %w", err)
+		return 0, 0, fmt.Errorf("an ELF header cut short: %w", err)
 	}
 	var order binary.ByteOrder = binary.LittleEndian
 	if elf.Data(h[elf.EI_DATA]) == elf.ELFDATA2MSB {
@@ -466,17 +629,21 @@ func programHeadersOnly(tmp *os.File) error {
 	}
 	// Offsets of e_shoff and its end, of e_phnum, e_shnum and e_shstrndx.
 	shoff, shoffEnd, phnum, shnum, shstrndx := 40, 48, 56, 60, 62
+	phoff = order.Uint64(h[32:])
 	if elf.Class(h[elf.EI_CLASS]) == elf.ELFCLASS32 {
 		shoff, shoffEnd, phnum, shnum, shstrndx = 32, 36, 44, 48, 50
+		phoff = uint64(order.Uint32(h[28:]))
 	}
 	if k := order.Uint16(h[phnum:]); k > maxSegments {
-		return fmt.Errorf("%d program headers, more than %d", k, maxSegments)
+		return 0, 0, fmt.Errorf("%d program headers, more than %d", k, maxSegments)
 	}
+	// e_phentsize is just before e_phnum.
+	size = uint64(order.Uint16(h[phnum:])) * uint64(order.Uint16(h[phnum-2:]))
 	clear(h[shoff:shoffEnd])
 	clear(h[shnum : shnum+2])
 	clear(h[shstrndx : shstrndx+2])
-	_, err := tmp.WriteAt(h, 0)
-	return err
+	_, err = tmp.WriteAt(h, 0)
+	return phoff, size, err
 }
 
 // neededLibraries lists the DT_NEEDED names of f as the loader finds them: from
@@ -570,7 +737,7 @@ func mapped(f *elf.File, addr, most uint64) ([]byte, error) {
 		return nil, fmt.Errorf("the address %#x is in no loaded segment", addr)
 	}
 	for _, p := range f.Progs {
-		if p != seg && p.Type == elf.PT_LOAD && sharePage(p, seg) {
+		if p != seg && p.Type == elf.PT_LOAD && sharePage(p, seg, largestPage(f.Machine)) {
 			return nil, fmt.Errorf("the address %#x is in a loaded segment that shares a page with another", addr)
 		}
 	}
@@ -581,23 +748,31 @@ func mapped(f *elf.File, addr, most uint64) ([]byte, error) {
 	return b, nil
 }
 
-// pageSize is the smallest page of the platforms seed1 is built for. Linkers
-// align segments for the largest, so no program they write shares one.
-const pageSize = 4096
+// largestPage is the largest page a kernel for the machine may have: x86 has one
+// size, and the others go up to 64 KiB. Two segments can be apart with small
+// pages and share a large one.
+func largestPage(m elf.Machine) uint64 {
+	if m == elf.EM_X86_64 || m == elf.EM_386 {
+		return 4 << 10
+	}
+	return 64 << 10
+}
 
-// sharePage says whether two segments take up a common page. The kernel maps
-// whole pages, and the segment mapped last hides what the other had there, even
-// at addresses that neither of the two program headers covers.
-func sharePage(p, q *elf.Prog) bool {
-	pFirst, pLast, pAny := pages(p)
-	qFirst, qLast, qAny := pages(q)
+// sharePage says whether two segments take up a common page of the given size.
+// The kernel maps whole pages, and the segment mapped last hides what the other
+// had there, even at addresses that neither of the two program headers covers. A
+// linker told not to align segments (ld -n, ld -N) writes such files; they are
+// refused with the others.
+func sharePage(p, q *elf.Prog, page uint64) bool {
+	pFirst, pLast, pAny := pages(p, page)
+	qFirst, qLast, qAny := pages(q, page)
 	return pAny && qAny && pFirst <= qLast && qFirst <= pLast
 }
 
 // pages is the first and the last page of p in memory; ok is false when it has
 // none. A segment that runs past the end of the address space counts as being
 // everywhere.
-func pages(p *elf.Prog) (first, last uint64, ok bool) {
+func pages(p *elf.Prog, page uint64) (first, last uint64, ok bool) {
 	size := max(p.Memsz, p.Filesz)
 	if size == 0 {
 		return 0, 0, false
@@ -606,5 +781,5 @@ func pages(p *elf.Prog) (first, last uint64, ok bool) {
 	if end < p.Vaddr {
 		return 0, math.MaxUint64, true
 	}
-	return p.Vaddr / pageSize, end / pageSize, true
+	return p.Vaddr / page, end / page, true
 }

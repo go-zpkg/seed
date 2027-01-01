@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -79,7 +80,8 @@ type loadable struct {
 }
 
 // String lays the file out as header, contents, sections and program headers.
-// All but the last are loaded, at the address that is their offset.
+// A file with a loader or needed libraries is loaded whole, at the address that is
+// the offset.
 func (l loadable) String() string {
 	const ehsize, phsize, shsize = 64, 56, 64
 	le := binary.LittleEndian
@@ -135,8 +137,15 @@ func (l loadable) String() string {
 		h.Shoff, h.Shnum, h.Shstrndx = at(), uint16(len(sections)), uint16(len(sections)-1)
 		binary.Write(&body, le, sections)
 	}
-	if len(l.needed) > 0 {
-		segment(elf.PT_LOAD, 0, at())
+	if len(l.needed) > 0 || l.interp != "" {
+		segment(elf.PT_LOAD, 0, 0)
+		all := progs
+		if l.progs != nil {
+			all = l.progs(slices.Clone(progs))
+		}
+		load := &progs[len(progs)-1]
+		load.Filesz = at() + phsize*uint64(len(all))
+		load.Memsz = load.Filesz
 	}
 	if l.progs != nil {
 		progs = l.progs(progs)
@@ -434,7 +443,7 @@ func TestMeasureRequiresNeedsATemporaryDirectory(t *testing.T) {
 }
 
 func TestMeasureRequiresRefusesADamagedELFFile(t *testing.T) {
-	if err := readOne(t, strings.NewReader(loadable{interp: "/l", cutInterp: true}.String())); !errors.Is(err, io.ErrUnexpectedEOF) {
+	if err := readOne(t, strings.NewReader(loadable{interp: "/l", cutInterp: true, noSections: true}.String())); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Errorf("a loader name that runs past the end of the file: %v", err)
 	}
 	if err := readOne(t, strings.NewReader(loadable{needed: []string{"libc.so.6"}, badLink: true}.String())); err == nil || !strings.Contains(err.Error(), "the name of a needed library: the address 0x10000000001 is in no loaded segment") {

@@ -35,7 +35,8 @@ func TestMeasureRequiresCountsOnlyRealLibraries(t *testing.T) {
 			{name: "lib/libx.so", link: "/lib/libx.so.1"}, {name: "lib/libx.so.1", mode: 0o755, data: lib}},
 		"link out of the package": {
 			{name: "lib/libx.so", link: "../../v1/lib/libx.so.1"}, {name: "lib/libx.so.1", mode: 0o755, data: lib}},
-		"outside lib": {{name: "share/libx.so", mode: 0o755, data: lib}},
+		"outside lib":   {{name: "share/libx.so", mode: 0o755, data: lib}},
+		"lib is a link": {{name: "lib", link: "share"}, {name: "share/libx.so", mode: 0o755, data: lib}},
 	} {
 		dir := t.TempDir()
 		writeTarPack(t, dir, "ex.org/a", "1", append([]packEntry{needsX}, entries...)...)
@@ -59,7 +60,16 @@ func TestMeasureRequiresFollowsLinks(t *testing.T) {
 		"soname":       {{name: "lib/libx.so", link: "libx.so.1"}, {name: "lib/libx.so.1", link: "libx.so.1.2"}, {name: "lib/libx.so.1.2", mode: 0o755, data: lib}},
 		"other dir":    {{name: "lib64/libx.so", link: "../lib/x/real.so"}, {name: "lib/x/real.so", mode: 0o755, data: lib}},
 		"hard link":    {{name: "lib/real.so", mode: 0o755, data: lib}, {name: "lib/libx.so", link: "ex.org/x/v1/lib/real.so", typ: tar.TypeLink}},
-		"longest path": chain(maxLinks - 1),
+		"longest path": chain(maxLinks),
+		"through a linked directory": {
+			{name: "lib/libx.so", link: "../d/real.so"}, {name: "d", link: "usr/lib"}, {name: "usr/lib/real.so", mode: 0o755, data: lib}},
+		"up from a linked directory": {
+			{name: "lib/libx.so", link: "d/../real.so"}, {name: "lib/d", link: "../share/deep/dir"},
+			{name: "share/deep/dir/y", mode: 0o644, data: "y"}, {name: "share/deep/real.so", mode: 0o755, data: lib}},
+		"hard link to a link": {
+			{name: "lib/real.so", mode: 0o755, data: lib}, {name: "lib/y.so", link: "real.so"},
+			{name: "lib/libx.so", link: "ex.org/x/v1/lib/y.so", typ: tar.TypeLink}},
+		"many hard links": hardChain(3*maxLinks, lib),
 	} {
 		dir := t.TempDir()
 		writeTarPack(t, dir, "ex.org/x", "1", entries...)
@@ -70,10 +80,37 @@ func TestMeasureRequiresFollowsLinks(t *testing.T) {
 		}
 	}
 	dir := t.TempDir()
-	writeTarPack(t, dir, "ex.org/x", "1", chain(maxLinks)...)
+	writeTarPack(t, dir, "ex.org/x", "1", chain(maxLinks+1)...)
 	writeTarPack(t, dir, "ex.org/a", "1", needsX)
 	if got, err := measure(t, dir); err == nil || !strings.Contains(err.Error(), "which no package holds") {
-		t.Errorf("a chain of %d links: %v, %v", maxLinks, got, err)
+		t.Errorf("a chain of %d links: %v, %v", maxLinks+1, got, err)
+	}
+}
+
+// hardChain is lib/libx.so at the end of n hard links, each to the one before.
+func hardChain(n int, lib string) []packEntry {
+	e := []packEntry{{name: "lib/h0", mode: 0o755, data: lib}}
+	for i := 1; i <= n; i++ {
+		name := fmt.Sprintf("lib/h%d", i)
+		if i == n {
+			name = "lib/libx.so"
+		}
+		e = append(e, packEntry{name: name, link: fmt.Sprintf("ex.org/x/v1/lib/h%d", i-1), typ: tar.TypeLink})
+	}
+	return e
+}
+
+// ".." after a link to a directory is the parent of the directory the link leads to,
+// as the kernel reads it, and not the one the name spells.
+func TestMeasureRequiresReadsParentsAsTheKernelDoes(t *testing.T) {
+	lib := loadable{}.String()
+	dir := t.TempDir()
+	writeTarPack(t, dir, "ex.org/x", "1",
+		packEntry{name: "lib/libx.so", link: "d/../real.so"}, packEntry{name: "lib/d", link: "../share/deep/dir"},
+		packEntry{name: "share/deep/dir/y", mode: 0o644, data: "y"}, packEntry{name: "lib/real.so", mode: 0o755, data: lib})
+	writeTarPack(t, dir, "ex.org/a", "1", needsX)
+	if got, err := measure(t, dir); err == nil || !strings.Contains(err.Error(), "which no package holds") {
+		t.Errorf("got %v, %v", got, err)
 	}
 }
 
@@ -96,6 +133,20 @@ func TestMeasureRequiresReadsLinkedScripts(t *testing.T) {
 		"shell":               {[]packEntry{script("#!/bin/sh"), link}, nil, ""},
 		"foreign":             {[]packEntry{script("#!/usr/bin/perl"), link}, nil, `bin/x: the interpreter line "#!/usr/bin/perl" is neither`},
 		"foreign, not linked": {[]packEntry{script("#!/usr/bin/perl")}, nil, ""},
+		"linked from sbin":    {[]packEntry{script("#!/usr/bin/env tool"), {name: "sbin/x", link: "../share/x.sh"}}, []string{"ex.org/t"}, ""},
+		"linked from libexec": {[]packEntry{script("#!/usr/bin/env tool"), {name: "libexec/x", link: "../share/x.sh"}}, []string{"ex.org/t"}, ""},
+		"through a linked directory": {
+			[]packEntry{script("#!/usr/bin/env tool"), {name: "bin/x", link: "../d/x.sh"}, {name: "d", link: "share"}}, []string{"ex.org/t"}, ""},
+		"bin is a link": {[]packEntry{script("#!/usr/bin/env tool"), {name: "bin", link: "share"}}, nil, `the link bin -> "share" leads to no file of the package`},
+		"hard link in bin": {
+			[]packEntry{script("#!/usr/bin/env tool"), {name: "bin/x", link: "ex.org/a/v1/share/x.sh", typ: tar.TypeLink}}, []string{"ex.org/t"}, ""},
+		"hard link, then a link": {
+			[]packEntry{script("#!/usr/bin/env tool"), {name: "share/y", link: "ex.org/a/v1/share/x.sh", typ: tar.TypeLink}, {name: "bin/x", link: "../share/y"}},
+			[]string{"ex.org/t"}, ""},
+		"not executable": {[]packEntry{{name: "share/x.sh", mode: 0o644, data: "#!/usr/bin/env tool\n"}, link}, nil, ""},
+		"line cut short": {
+			[]packEntry{script("#!/usr/bin/env " + strings.Repeat("x", maxShebang)), link}, nil, "bin/x: "},
+		"nowhere": {[]packEntry{link}, nil, `the link bin/x -> "../share/x.sh" leads to no file of the package`},
 	} {
 		dir := t.TempDir()
 		writeTarPack(t, dir, "ex.org/t", "1", packEntry{name: "bin/tool", mode: 0o755, data: loadable{}.String()})
@@ -130,12 +181,12 @@ func TestMeasureRequiresOfAPrivateLibrary(t *testing.T) {
 	}
 }
 
-// A dangling link in bin offers no program.
+// A dangling link in bin offers no program, and the package that has it is refused.
 func TestMeasureRequiresOfADanglingProgram(t *testing.T) {
 	script := packEntry{name: "bin/s", mode: 0o755, data: "#!/usr/bin/env perl\n"}
 	dir := t.TempDir()
 	writeTarPack(t, dir, "ex.org/a", "1", script, packEntry{name: "bin/perl", link: "perl5"})
-	if got, err := measure(t, dir); err == nil || !strings.Contains(err.Error(), `needs the program perl, which no package holds`) {
+	if got, err := measure(t, dir); err == nil || !strings.Contains(err.Error(), `the link bin/perl -> "perl5" leads to no file of the package`) {
 		t.Errorf("dangling: %v, %v", got, err)
 	}
 	dir = t.TempDir()
@@ -157,6 +208,16 @@ func TestMeasureRequiresRefusesEntries(t *testing.T) {
 		"file twice":        {[]packEntry{file, file}, `the entry "ex.org/a/v1/lib/x" is there twice`},
 		"link after a file": {[]packEntry{file, {name: "lib/x", link: "y"}}, "is there twice"},
 		"file after a link": {[]packEntry{{name: "lib/x", link: "y"}, file}, "is there twice"},
+		"hard link to nothing": {
+			[]packEntry{{name: "lib/x", link: "ex.org/a/v1/lib/y", typ: tar.TypeLink}}, "which no entry before it is"},
+		"hard link to a later entry": {
+			[]packEntry{{name: "lib/a", link: "ex.org/a/v1/lib/x", typ: tar.TypeLink}, file}, "which no entry before it is"},
+		"entry under a link": {
+			[]packEntry{{name: "lib", link: "share"}, file}, "lib is both a link and a directory"},
+		"link where an entry's directory is": {
+			[]packEntry{file, {name: "lib", link: "share"}}, "lib is both a link and a directory"},
+		"target too long": {
+			[]packEntry{{name: "lib/x", link: strings.Repeat("y", maxPath+1)}}, "ex.org/a/v1/lib/x"},
 	} {
 		dir := t.TempDir()
 		writeTarPack(t, dir, "ex.org/a", "1", c.entries...)
@@ -347,6 +408,85 @@ func TestReadELFAcceptsTheLimits(t *testing.T) {
 	}
 }
 
+// phdr appends a segment that says where the program headers are in memory: by
+// away from where they really are. They end the first loaded segment.
+func phdr(by uint64) func([]elf.Prog64) []elf.Prog64 {
+	return func(progs []elf.Prog64) []elf.Prog64 {
+		var at uint64
+		for _, p := range progs {
+			if p.Type == uint32(elf.PT_LOAD) {
+				at = p.Vaddr + p.Filesz - 56*uint64(len(progs)+1)
+				break
+			}
+		}
+		return append(progs, elf.Prog64{Type: uint32(elf.PT_PHDR), Vaddr: at + by})
+	}
+}
+
+// The loader reads the program headers again in memory. What it would find there
+// must be what the file has.
+func TestReadELFReadsTheProgramHeadersTheLoaderReads(t *testing.T) {
+	// first puts a loaded segment before the others.
+	first := func(p elf.Prog64) func([]elf.Prog64) []elf.Prog64 {
+		p.Type = uint32(elf.PT_LOAD)
+		return func(progs []elf.Prog64) []elf.Prog64 { return append([]elf.Prog64{p}, progs...) }
+	}
+	const elsewhere = 1 << 20 // in the file, far from the headers
+	for name, c := range map[string]struct {
+		progs func([]elf.Prog64) []elf.Prog64
+		want  string // "" is accepted
+	}{
+		"in the only segment":  {notes(0), ""},
+		"where they say":       {phdr(0), ""},
+		"not where they say":   {phdr(8), "the program headers: they are at "},
+		"other segment apart":  {load(0x10000, 1, 1), ""},
+		"same distance":        {first(elf.Prog64{Off: elsewhere, Vaddr: elsewhere, Filesz: 8, Memsz: 8}), ""},
+		"moved from the first": {first(elf.Prog64{Off: elsewhere, Vaddr: 2 * elsewhere, Filesz: 8, Memsz: 8}), "their address depends on the kernel"},
+		"in two segments":      {load(elsewhere, 0x1000, 0x1000), "their address depends on the kernel"},
+		"hidden by another": {func(p []elf.Prog64) []elf.Prog64 {
+			return append(p, elf.Prog64{Type: uint32(elf.PT_LOAD), Off: elsewhere, Filesz: 0x1000, Memsz: 0x1000})
+		}, "is in two loaded segments"},
+		"hidden by zeros": {load(0, 0, 0x1000), "shares a page with another"},
+		"in no segment": {func(p []elf.Prog64) []elf.Prog64 {
+			p[1].Filesz, p[1].Memsz = 64, 64
+			return p
+		}, "no loaded segment holds them"},
+		"cut by the end of the segment": {func(p []elf.Prog64) []elf.Prog64 {
+			p[1].Filesz--
+			return p
+		}, "the loaded segment ends before they do"},
+	} {
+		err := readOne(t, strings.NewReader(loadable{interp: loader, progs: c.progs}.String()))
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+	}
+}
+
+// Segments that are apart with pages of 4 KiB share one of 64 KiB, which only
+// some machines have.
+func TestReadELFCountsTheLargestPageOfTheMachine(t *testing.T) {
+	for _, c := range []struct {
+		machine elf.Machine
+		vaddr   uint64
+		ok      bool
+	}{
+		{elf.EM_X86_64, 0x1000, true},
+		{elf.EM_386, 0x1000, true},
+		{elf.EM_AARCH64, 0x1000, false},
+		{elf.EM_AARCH64, 0xffff, false},
+		{elf.EM_AARCH64, 0x10000, true},
+		{elf.EM_PPC64, 0x1000, false},
+	} {
+		b := []byte(loadable{needed: []string{"libx.so"}, progs: load(c.vaddr, 1, 1)}.String())
+		binary.LittleEndian.PutUint16(b[18:], uint16(c.machine)) // e_machine
+		err := readOne(t, bytes.NewReader(b))
+		if c.ok && err != nil || !c.ok && (err == nil || !strings.Contains(err.Error(), "shares a page with another")) {
+			t.Errorf("%v, a segment at %#x: %v, want accepted %v", c.machine, c.vaddr, err, c.ok)
+		}
+	}
+}
+
 // The segments decide, as they do for the loader: sections that tell another
 // story, or that point nowhere, change nothing.
 func TestReadELFIgnoresTheSections(t *testing.T) {
@@ -362,28 +502,28 @@ func TestReadELFIgnoresTheSections(t *testing.T) {
 }
 
 // big32 is a 32-bit big-endian library that needs name.
-func big32(name string) []byte {
+func big32(name string, more ...elf.Prog32) []byte {
 	const ehsize, phsize = 52, 32
 	be := binary.BigEndian
-	const strs = ehsize + 2*phsize
+	strs := uint32(ehsize + (2+len(more))*phsize)
 	text := append([]byte{0}, name+"\x00"...)
 	// Two null entries: a reader that takes 64-bit words then finds a wrong
 	// answer in the table, rather than running off its end.
 	dyn := []elf.Dyn32{{Tag: int32(elf.DT_NEEDED), Val: 1}, {Tag: int32(elf.DT_STRTAB), Val: strs}, {Tag: int32(elf.DT_NULL)}, {Tag: int32(elf.DT_NULL)}}
-	at := uint32(strs + len(text))
+	at := strs + uint32(len(text))
 	size := uint32(8 * len(dyn))
 	h := elf.Header32{
 		Type: uint16(elf.ET_DYN), Machine: uint16(elf.EM_PPC), Version: 1, Phoff: ehsize, Ehsize: ehsize,
-		Phentsize: phsize, Phnum: 2, Shoff: 1 << 30, Shentsize: 40, Shnum: 7, Shstrndx: 6,
+		Phentsize: phsize, Phnum: uint16(2 + len(more)), Shoff: 1 << 30, Shentsize: 40, Shnum: 7, Shstrndx: 6,
 	}
 	copy(h.Ident[:], elf.ELFMAG)
 	h.Ident[elf.EI_CLASS], h.Ident[elf.EI_DATA], h.Ident[elf.EI_VERSION] = byte(elf.ELFCLASS32), byte(elf.ELFDATA2MSB), 1
 	var out bytes.Buffer
 	binary.Write(&out, be, h)
-	binary.Write(&out, be, []elf.Prog32{
+	binary.Write(&out, be, append([]elf.Prog32{
 		{Type: uint32(elf.PT_LOAD), Filesz: at + size, Memsz: at + size},
 		{Type: uint32(elf.PT_DYNAMIC), Off: at, Vaddr: at, Filesz: size, Memsz: size},
-	})
+	}, more...))
 	out.Write(text)
 	binary.Write(&out, be, dyn)
 	return out.Bytes()
@@ -401,6 +541,52 @@ func TestReadELF32BigEndian(t *testing.T) {
 	binary.BigEndian.PutUint16(many[44:], maxSegments+1)
 	if err := readOne(t, bytes.NewReader(many)); err == nil || !strings.Contains(err.Error(), "129 program headers") {
 		t.Errorf("too many segments: %v", err)
+	}
+	// With a loader, the program headers are looked for in memory too. The loader
+	// has the name of the library, which follows the four headers and a zero.
+	program := func(says uint32) error {
+		return readOne(t, bytes.NewReader(big32("libx.so",
+			elf.Prog32{Type: uint32(elf.PT_INTERP), Off: 52 + 4*32 + 1, Filesz: 7},
+			elf.Prog32{Type: uint32(elf.PT_PHDR), Off: 52, Vaddr: says})))
+	}
+	if err := program(52); err != nil {
+		t.Errorf("program headers where they say: %v", err)
+	}
+	if err := program(53); err == nil || !strings.Contains(err.Error(), "they are at 0x34 and say 0x35") {
+		t.Errorf("program headers elsewhere: %v", err)
+	}
+}
+
+// The links of a package are followed for a bounded work, whatever their number.
+func TestFollowBoundsItsWork(t *testing.T) {
+	n := newPackNeeds()
+	n.files["lib/x"], n.dirs["lib"] = true, true
+	n.links["lib/y"] = "x"
+	if got, err := n.follow("lib/y"); got != "lib/x" || err != nil {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	work := n.walked
+	n.walked = maxWalked - work
+	if got, err := n.follow("lib/y"); got != "lib/x" || err != nil {
+		t.Errorf("at the limit: got %q, %v", got, err)
+	}
+	n.walked = maxWalked - work + 1
+	if got, err := n.follow("lib/y"); err == nil || !strings.Contains(err.Error(), "bytes of paths to follow") {
+		t.Errorf("past the limit: got %q, %v", got, err)
+	}
+}
+
+// A name and a target of maxPath bytes are still taken.
+func TestRecordTakesTheLongestPath(t *testing.T) {
+	const root = "ex.org/a/v1/"
+	rel := "lib/" + strings.Repeat("x", maxPath-len(root)-4)
+	h := &tar.Header{Typeflag: tar.TypeSymlink, Name: root + rel, Linkname: strings.Repeat("y", maxPath)}
+	if err := newPackNeeds().record(root, rel, h); err != nil {
+		t.Errorf("at the limit: %v", err)
+	}
+	h.Name += "x"
+	if err := newPackNeeds().record(root, rel+"x", h); err == nil || !strings.Contains(err.Error(), "of more than 4096 bytes") {
+		t.Errorf("past the limit: %v", err)
 	}
 }
 
