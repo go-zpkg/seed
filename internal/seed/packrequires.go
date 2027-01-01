@@ -103,7 +103,7 @@ func MeasureRequires(packs []PackFile) (map[string][]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s %s: %w", p.Project, p.Version, err)
 		}
-		if err := errors.Join(n.checkDirs(), n.offer(), n.linkedScripts()); err != nil {
+		if err := errors.Join(n.checkDirs(), n.settle()); err != nil {
 			return nil, fmt.Errorf("%s %s: %w", p.Project, p.Version, err)
 		}
 		needs[p.Project] = n
@@ -354,6 +354,15 @@ func (n *packNeeds) follow(rel string) string {
 		return rel
 	}
 	return n.leads[rel]
+}
+
+// settle works out, once every entry is known, what depends on where the links
+// lead: what the package offers, then what its linked scripts ask for.
+func (n *packNeeds) settle() error {
+	if err := n.offer(); err != nil {
+		return err
+	}
+	return n.linkedScripts()
 }
 
 // walk is the path that rel leads to through the links of the package, or "" when

@@ -7,7 +7,6 @@ import (
 	"compress/zlib"
 	"debug/elf"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -575,6 +574,10 @@ func TestFollowBoundsItsWork(t *testing.T) {
 	if err := n.offer(); err == nil || !strings.Contains(err.Error(), "bytes of paths to follow") {
 		t.Errorf("past the limit: got %v", err)
 	}
+	n.walked = maxWalked - work + 1 // no link here runs anything: only offer can refuse
+	if err := n.settle(); err == nil || !strings.Contains(err.Error(), "bytes of paths to follow") {
+		t.Errorf("settle past the limit: got %v", err)
+	}
 }
 
 // The links that run something are followed under the same bound, and a refusal
@@ -766,7 +769,7 @@ func FuzzReadNeeds(f *testing.F) {
 		if err != nil {
 			return
 		}
-		_ = errors.Join(n.offer(), n.linkedScripts()) // a refusal is as good an answer as any here
+		_ = n.settle() // a refusal is as good an answer as any here
 		for lib := range n.libs {
 			if !n.own[lib] {
 				t.Errorf("offers %q, which it does not have", lib)
