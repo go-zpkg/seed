@@ -618,6 +618,64 @@ func TestResolveFindsOnlyFiles(t *testing.T) {
 	}
 }
 
+// A path leads nowhere when the kernel would not get to its end: above the package,
+// or through something that is not a directory of it, even if ".." comes next.
+func TestWalkStopsWhereTheKernelDoes(t *testing.T) {
+	n := newPackNeeds()
+	n.files["lib/x"], n.dirs["lib"] = true, true
+	n.links["up"], n.links["lib/out"], n.links["lib/gone"] = "../lib/x", "../../lib/x", "none/../x"
+	n.links["lib/file"], n.links["lib/in"] = "x/../x", "../lib/x"
+	for rel, want := range map[string]string{
+		"lib/x": "lib/x", "lib/in": "lib/x", "lib/../lib/x": "lib/x",
+		"../lib/x": "", "up": "", "lib/out": "",
+		"none/../lib/x": "", "lib/gone": "", "lib/file": "",
+	} {
+		if got, err := n.walk(rel); got != want || err != nil {
+			t.Errorf("%s: got %q, %v, want %q", rel, got, err, want)
+		}
+	}
+}
+
+// The directories of a package count against the bound on names, whether an entry
+// is one or is only below them.
+func TestDirectoriesCountAsNames(t *testing.T) {
+	n := newPackNeeds()
+	n.names = maxNames - 64 - len("a/b")
+	if err := n.addDirs("a/b"); err == nil || !strings.Contains(err.Error(), "bytes of names") {
+		t.Errorf("a directory above, over the limit: %v", err)
+	}
+	n = newPackNeeds()
+	h := &tar.Header{Name: "r/a/b", Typeflag: tar.TypeReg}
+	n.names = maxNames - 64 - len(h.Name)
+	if err := n.record("r/", "a/b", h); err == nil || !strings.Contains(err.Error(), "bytes of names") {
+		t.Errorf("the directory of an entry, over the limit: %v", err)
+	}
+	// One short entry can stand for thousands of directories, each with its path.
+	dir := t.TempDir()
+	writeTarPack(t, dir, "ex.org/a", "1", packEntry{name: strings.Repeat("d/", 5000), mode: 0o755, typ: tar.TypeDir})
+	if got, err := measure(t, dir); err == nil || !strings.Contains(err.Error(), "bytes of names") || got != nil {
+		t.Errorf("a deep directory: %v, %v", got, err)
+	}
+}
+
+// A hard link is kept as a script only when the file it names is one.
+func TestHardLinkKeepsOnlyScripts(t *testing.T) {
+	n := newPackNeeds()
+	n.files["share/data"], n.files["share/x.sh"] = false, false
+	n.scripts["share/x.sh"] = script{program: "tool"}
+	for _, l := range [][2]string{{"share/a", "r/share/data"}, {"share/b", "r/share/x.sh"}} {
+		if err := n.hardLink("r/", l[0], l[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s, ok := n.scripts["share/a"]; ok {
+		t.Errorf("a link to plain data is kept as the script %v", s)
+	}
+	if n.scripts["share/b"].program != "tool" {
+		t.Errorf("a link to a script: got %v", n.scripts["share/b"])
+	}
+}
+
 // A name and a target of maxPath bytes are still taken.
 func TestRecordTakesTheLongestPath(t *testing.T) {
 	const root = "ex.org/a/v1/"
