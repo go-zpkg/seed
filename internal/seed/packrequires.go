@@ -335,8 +335,8 @@ func (n *packNeeds) offer() error {
 	return nil
 }
 
-// follow is what rel leads to through the links of the package, or "" when that
-// is nowhere in the package. It goes one path element at a time, as the kernel
+// follow is the file that rel leads to through the links of the package, or ""
+// when it leads to no file of the package. It goes one path element at a time, as the kernel
 // does: a link can stand for a directory in the middle of a path, and ".." after
 // it is then the parent of the directory it leads to, which no rewriting of the
 // path as text can tell.
@@ -377,7 +377,10 @@ func (n *packNeeds) follow(rel string) (string, error) {
 		}
 		at = next
 	}
-	return at, nil
+	if _, ok := n.files[at]; ok {
+		return at, nil
+	}
+	return "", nil // a directory, or nothing
 }
 
 // runDirs are the directories a package's scripts are run from. Elsewhere the
@@ -736,8 +739,10 @@ func mapped(f *elf.File, addr, most uint64) ([]byte, error) {
 	if seg == nil {
 		return nil, fmt.Errorf("the address %#x is in no loaded segment", addr)
 	}
+	page := largestPage(f.Machine)
+	sharePage := func(p, q *elf.Prog) bool { return overlap(p, q, page) }
 	for _, p := range f.Progs {
-		if p != seg && p.Type == elf.PT_LOAD && sharePage(p, seg, largestPage(f.Machine)) {
+		if p != seg && p.Type == elf.PT_LOAD && sharePage(p, seg) {
 			return nil, fmt.Errorf("the address %#x is in a loaded segment that shares a page with another", addr)
 		}
 	}
@@ -758,12 +763,12 @@ func largestPage(m elf.Machine) uint64 {
 	return 64 << 10
 }
 
-// sharePage says whether two segments take up a common page of the given size.
+// overlap says whether two segments take up a common page of the given size.
 // The kernel maps whole pages, and the segment mapped last hides what the other
 // had there, even at addresses that neither of the two program headers covers. A
 // linker told not to align segments (ld -n, ld -N) writes such files; they are
 // refused with the others.
-func sharePage(p, q *elf.Prog, page uint64) bool {
+func overlap(p, q *elf.Prog, page uint64) bool {
 	pFirst, pLast, pAny := pages(p, page)
 	qFirst, qLast, qAny := pages(q, page)
 	return pAny && qAny && pFirst <= qLast && qFirst <= pLast

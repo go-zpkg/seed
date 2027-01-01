@@ -565,6 +565,16 @@ func TestFollowBoundsItsWork(t *testing.T) {
 	if got, err := n.follow("lib/y"); got != "lib/x" || err != nil {
 		t.Fatalf("got %q, %v", got, err)
 	}
+	n.links["up"] = "lib"
+	for _, rel := range []string{"lib", "up", "lib/none"} {
+		if got, err := n.follow(rel); got != "" || err != nil {
+			t.Errorf("%s is no file: got %q, %v", rel, got, err)
+		}
+	}
+	n.walked = 0
+	if _, err := n.follow("lib/y"); err != nil {
+		t.Fatal(err)
+	}
 	work := n.walked
 	n.walked = maxWalked - work
 	if got, err := n.follow("lib/y"); got != "lib/x" || err != nil {
