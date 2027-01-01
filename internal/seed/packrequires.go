@@ -196,6 +196,9 @@ func readNeeds(p PackFile) (*packNeeds, error) {
 		default:
 			return nil, fmt.Errorf("the entry %q is of type %q: a package holds files, directories and links", h.Name, h.Typeflag)
 		}
+		if climbs(h.Name) || h.Typeflag == tar.TypeLink && climbs(h.Linkname) {
+			return nil, fmt.Errorf("the entry %q has a \"..\" in its name or in its hard link target %q", h.Name, h.Linkname)
+		}
 		rel, ok := strings.CutPrefix(path.Clean(h.Name), root)
 		if h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeSymlink && h.Typeflag != tar.TypeLink {
 			if ok { // else it is root, or a directory above it
@@ -219,6 +222,13 @@ func readNeeds(p PackFile) (*packNeeds, error) {
 			return nil, fmt.Errorf("%s: %w", rel, err)
 		}
 	}
+}
+
+// climbs reports whether name has a ".." in it. path.Clean drops "s/.." as text,
+// while the kernel, if s is a symbolic link, goes above the directory s leads to:
+// the two then name different files.
+func climbs(name string) bool {
+	return strings.Contains("/"+name+"/", "/../")
 }
 
 // record notes that the package holds rel, and where it leads if it is a link.
@@ -288,8 +298,8 @@ func (n *packNeeds) hardLink(root, rel, target string) error {
 }
 
 // checkDirs refuses an entry placed below a link, which is written wherever the
-// link leads and not where its name says, and one placed below a file, which
-// cannot be written at all unless it replaces the file that was measured.
+// link leads and not where its name says, and one placed below a file: whichever
+// of the two comes first, the other cannot be written unless it replaces it.
 func (n *packNeeds) checkDirs() error {
 	for _, rel := range slices.Sorted(maps.Keys(n.links)) {
 		if n.dirs[rel] {
