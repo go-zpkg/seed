@@ -7,6 +7,7 @@ import (
 	"compress/zlib"
 	"debug/elf"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -567,11 +568,31 @@ func TestFollowBoundsItsWork(t *testing.T) {
 	}
 	work := n.walked
 	n.walked = maxWalked - work
-	if err := n.settle(); err != nil || n.follow("lib/y") != "lib/x" {
+	if err := n.offer(); err != nil || n.follow("lib/y") != "lib/x" {
 		t.Errorf("at the limit: got %q, %v", n.follow("lib/y"), err)
 	}
 	n.walked = maxWalked - work + 1
-	if err := n.settle(); err == nil || !strings.Contains(err.Error(), "bytes of paths to follow") {
+	if err := n.offer(); err == nil || !strings.Contains(err.Error(), "bytes of paths to follow") {
+		t.Errorf("past the limit: got %v", err)
+	}
+}
+
+// The links that run something are followed under the same bound, and a refusal
+// says that it is the bound, not that the link leads nowhere.
+func TestLinkedScriptsBoundsItsWork(t *testing.T) {
+	n := newPackNeeds()
+	n.files["bin/x"], n.dirs["bin"] = false, true
+	n.links["bin/y"] = "x"
+	if err := n.linkedScripts(); err != nil {
+		t.Fatal(err)
+	}
+	work := n.walked
+	n.walked = maxWalked - work
+	if err := n.linkedScripts(); err != nil {
+		t.Errorf("at the limit: %v", err)
+	}
+	n.walked = maxWalked - work + 1
+	if err := n.linkedScripts(); err == nil || !strings.Contains(err.Error(), "bytes of paths to follow") {
 		t.Errorf("past the limit: got %v", err)
 	}
 }
@@ -581,7 +602,7 @@ func TestResolveFindsOnlyFiles(t *testing.T) {
 	n := newPackNeeds()
 	n.files["lib/x"], n.files["lib/t"], n.dirs["lib"] = true, false, true
 	n.links["lib/y"], n.links["up"], n.links["lib/gone"], n.links["lib/z"] = "x", "lib", "none", "t"
-	if err := n.settle(); err != nil {
+	if err := n.offer(); err != nil {
 		t.Fatal(err)
 	}
 	for rel, want := range map[string][2]bool{
@@ -745,7 +766,7 @@ func FuzzReadNeeds(f *testing.F) {
 		if err != nil {
 			return
 		}
-		_ = n.settle() // a refusal is as good an answer as any here
+		_ = errors.Join(n.offer(), n.linkedScripts()) // a refusal is as good an answer as any here
 		for lib := range n.libs {
 			if !n.own[lib] {
 				t.Errorf("offers %q, which it does not have", lib)

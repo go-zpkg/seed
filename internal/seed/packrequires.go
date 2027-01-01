@@ -69,7 +69,7 @@ type packNeeds struct {
 	dirs  map[string]bool   // every directory
 	names int               // see spend
 
-	leads  map[string]string // every symbolic link -> the path it leads to, see settle
+	leads  map[string]string // every symbolic link -> the path it leads to, see offer
 	walked int               // see walk
 
 	scripts map[string]script // the executable scripts outside runDirs
@@ -103,7 +103,7 @@ func MeasureRequires(packs []PackFile) (map[string][]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s %s: %w", p.Project, p.Version, err)
 		}
-		if err := errors.Join(n.checkDirs(), n.settle()); err != nil {
+		if err := errors.Join(n.checkDirs(), n.offer(), n.linkedScripts()); err != nil {
 			return nil, fmt.Errorf("%s %s: %w", p.Project, p.Version, err)
 		}
 		needs[p.Project] = n
@@ -303,10 +303,11 @@ func (n *packNeeds) spend(name string) error {
 	return nil
 }
 
-// offer fills own, libs and programs, once every entry is known. Only a shared
-// library counts as a library: a text file or a dangling link that has the name
-// of one does not satisfy the loader, and must not hide that it is missing.
-func (n *packNeeds) offer() {
+// offer works out, once every entry is known, where each link leads, and fills
+// own, libs and programs. Only a shared library counts as a library: a text file
+// or a dangling link that has the name of one does not satisfy the loader, and
+// must not hide that it is missing.
+func (n *packNeeds) offer() error {
 	add := func(rel string) {
 		shared, ok := n.resolve(rel)
 		if !ok {
@@ -327,8 +328,14 @@ func (n *packNeeds) offer() {
 		add(rel)
 	}
 	for rel := range n.links {
+		at, err := n.walk(rel)
+		if err != nil {
+			return err
+		}
+		n.leads[rel] = at
 		add(rel)
 	}
+	return nil
 }
 
 // resolve says whether the file that rel leads to is a shared library. ok is
@@ -341,26 +348,12 @@ func (n *packNeeds) resolve(rel string) (shared, ok bool) {
 }
 
 // follow is where rel leads through the links of the package: itself for a file,
-// what settle found for a link. Only n.files says whether a file is there.
+// what offer found for a link. Only n.files says whether a file is there.
 func (n *packNeeds) follow(rel string) string {
 	if _, ok := n.files[rel]; ok {
 		return rel
 	}
 	return n.leads[rel]
-}
-
-// settle works out, once every entry is known, where each link leads, then what
-// depends on it: what the package offers, and what its linked scripts ask for.
-func (n *packNeeds) settle() error {
-	for rel := range n.links {
-		at, err := n.walk(rel)
-		if err != nil {
-			return err
-		}
-		n.leads[rel] = at
-	}
-	n.offer()
-	return n.linkedScripts()
 }
 
 // walk is the path that rel leads to through the links of the package, or "" when
@@ -470,7 +463,10 @@ func (n *packNeeds) linkedScripts() error {
 		if !runDirs[top(rel)] {
 			continue
 		}
-		file := n.follow(rel)
+		file, err := n.walk(rel)
+		if err != nil {
+			return err
+		}
 		if _, ok := n.files[file]; !ok {
 			return fmt.Errorf("the link %s -> %q leads to no file of the package", rel, n.links[rel])
 		}
