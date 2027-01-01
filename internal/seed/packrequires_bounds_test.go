@@ -562,19 +562,33 @@ func TestFollowBoundsItsWork(t *testing.T) {
 	n := newPackNeeds()
 	n.files["lib/x"], n.dirs["lib"] = true, true
 	n.links["lib/y"] = "x"
-	if got, err := n.walk("lib/y"); got != "lib/x" || err != nil {
-		t.Fatalf("got %q, %v", got, err)
+	if got := n.follow("lib/x"); got != "lib/x" || n.walked != 0 {
+		t.Fatalf("a file: got %q for %d bytes", got, n.walked)
+	}
+	if got := n.follow("lib/y"); got != "lib/x" || n.walkErr != nil {
+		t.Fatalf("got %q, %v", got, n.walkErr)
 	}
 	work := n.walked
-	n.walked = maxWalked - work
+	again := func(walked int) {
+		clear(n.leads)
+		n.walked, n.walkErr = walked, nil
+	}
+	again(maxWalked - work)
 	if err := n.offer(); err != nil || n.follow("lib/y") != "lib/x" {
 		t.Errorf("at the limit: got %q, %v", n.follow("lib/y"), err)
 	}
-	n.walked = maxWalked - work + 1
+	if n.walked != maxWalked || n.walkErr != nil {
+		t.Errorf("walked before: %d bytes more, %v", n.walked-maxWalked, n.walkErr)
+	}
+	again(maxWalked - work + 1)
 	if err := n.offer(); err == nil || !strings.Contains(err.Error(), "bytes of paths to follow") {
 		t.Errorf("past the limit: got %v", err)
 	}
-	n.walked = maxWalked - work + 1 // no link here runs anything: only offer can refuse
+	n.walked = 0
+	if n.follow("lib"); n.walkErr == nil {
+		t.Error("the refusal is forgotten by the next path")
+	}
+	again(maxWalked - work + 1) // no link here runs anything: only offer can refuse
 	if err := n.settle(); err == nil || !strings.Contains(err.Error(), "bytes of paths to follow") {
 		t.Errorf("settle past the limit: got %v", err)
 	}
@@ -590,10 +604,12 @@ func TestLinkedScriptsBoundsItsWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	work := n.walked
+	clear(n.leads)
 	n.walked = maxWalked - work
 	if err := n.linkedScripts(); err != nil {
 		t.Errorf("at the limit: %v", err)
 	}
+	clear(n.leads)
 	n.walked = maxWalked - work + 1
 	if err := n.linkedScripts(); err == nil || !strings.Contains(err.Error(), "bytes of paths to follow") {
 		t.Errorf("past the limit: got %v", err)

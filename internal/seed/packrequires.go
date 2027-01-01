@@ -69,8 +69,9 @@ type packNeeds struct {
 	dirs  map[string]bool   // every directory
 	names int               // see spend
 
-	leads  map[string]string // every symbolic link -> the path it leads to, see offer
-	walked int               // see walk
+	leads   map[string]string // every path followed so far -> where it leads
+	walked  int               // see walk
+	walkErr error             // what stopped walk, see follow
 
 	scripts map[string]script // the executable scripts outside runDirs
 }
@@ -328,12 +329,10 @@ func (n *packNeeds) offer() error {
 		add(rel)
 	}
 	for rel := range n.links {
-		at, err := n.walk(rel)
-		if err != nil {
+		add(rel)
+		if err := n.walkErr; err != nil {
 			return err
 		}
-		n.leads[rel] = at
-		add(rel)
 	}
 	return nil
 }
@@ -347,15 +346,6 @@ func (n *packNeeds) resolve(rel string) (shared, ok bool) {
 	return false, false
 }
 
-// follow is where rel leads through the links of the package: itself for a file,
-// what offer found for a link. Only n.files says whether a file is there.
-func (n *packNeeds) follow(rel string) string {
-	if _, ok := n.files[rel]; ok {
-		return rel
-	}
-	return n.leads[rel]
-}
-
 // settle works out, once every entry is known, what depends on where the links
 // lead: what the package offers, then what its linked scripts ask for.
 func (n *packNeeds) settle() error {
@@ -365,9 +355,22 @@ func (n *packNeeds) settle() error {
 	return n.linkedScripts()
 }
 
-// walk is the path that rel leads to through the links of the package, or "" when
+// follow is the path that rel leads to through the links of the package, or "" when
 // it leads out of the package or nowhere. What is at that path, if anything, is
-// for the caller to look up. It goes one path element at a time, as the kernel
+// for the caller to look up. A path is walked once; when that takes too much work
+// the answer is "" and n.walkErr says why.
+func (n *packNeeds) follow(rel string) string {
+	if _, ok := n.files[rel]; ok {
+		return rel
+	}
+	if _, ok := n.leads[rel]; !ok {
+		at, err := n.walk(rel)
+		n.leads[rel], n.walkErr = at, errors.Join(n.walkErr, err)
+	}
+	return n.leads[rel]
+}
+
+// walk finds the path for follow, one path element at a time, as the kernel
 // does: a link can stand for a directory in the middle of a path, and ".." after
 // it is then the parent of the directory it leads to, which no rewriting of the
 // path as text can tell.
@@ -472,8 +475,8 @@ func (n *packNeeds) linkedScripts() error {
 		if !runDirs[top(rel)] {
 			continue
 		}
-		file, err := n.walk(rel)
-		if err != nil {
+		file := n.follow(rel)
+		if err := n.walkErr; err != nil {
 			return err
 		}
 		if _, ok := n.files[file]; !ok {
