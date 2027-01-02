@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/ProtonMail/go-crypto v1.5.2
 	github.com/go-attest/sign v0.5.0
-	github.com/go-hamadryad/hamadryad v0.18.0
+	github.com/go-hamadryad/hamadryad v0.19.2
 	github.com/google/go-containerregistry v0.22.1
 	github.com/sigstore/sigstore-go v1.4.2
 	github.com/ulikunitz/xz v0.5.18
